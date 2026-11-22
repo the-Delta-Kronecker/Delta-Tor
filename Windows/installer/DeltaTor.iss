@@ -113,7 +113,15 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app
 [Run]
 ; A successful install ends with the app running. skipifsilent keeps an
 ; unattended install unattended.
-Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+;
+; shellexec is required, not stylistic. DeltaTor's manifest asks for elevation
+; (the Wintun adapter and the route table need it) and this installer is
+; deliberately un-elevated, so Inno's direct CreateProcess fails with
+; "CreateProcess failed; code 740. The requested operation requires elevation."
+; shellexec routes the launch through ShellExecute instead, which is what lets
+; Windows put up the usual UAC prompt — the same path the desktop shortcut and
+; Explorer use. Without it the app never starts after install.
+Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent shellexec
 
 [UninstallDelete]
 ; The install record goes unconditionally: leaving it behind would make a later
