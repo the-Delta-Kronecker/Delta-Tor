@@ -194,6 +194,17 @@ public static class Config
         set => SetBool("tun_notice_v1", value);
     }
 
+    /// <summary>
+    /// Whether the one-time "pin DeltaTor to the taskbar?" offer has been made.
+    /// Persisted so a decline is final: Windows will not let the app pin itself
+    /// without consent, and asking again after a "no" would only nag.
+    /// </summary>
+    public static bool PinOfferShown
+    {
+        get => GetBool("pin_offer_v1", false);
+        set => SetBool("pin_offer_v1", value);
+    }
+
     /// <summary>The three languages the notices are written in.</summary>
     public const string LanguageEnglish = "en";
     public const string LanguageRussian = "ru";

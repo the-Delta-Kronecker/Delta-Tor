@@ -150,6 +150,10 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
+        // Adopt the identity Windows knows this app by, before any window
+        // exists. The taskbar-pin offer is refused without it (see TaskbarPin).
+        TaskbarPin.AdoptIdentity();
+
         // Crash reporting, installed before any window exists so nothing escapes
         // it. A fatal exception is persisted first and turned into a "send the
         // log" prompt on the next launch; an exception on the UI thread is

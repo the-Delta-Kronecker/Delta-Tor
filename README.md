@@ -129,13 +129,15 @@ deltator-vX.Y.Z-windows-x64/
 change), offers a desktop shortcut, and ends by launching the app. Uninstalling is the usual
 *Settings → Apps → Installed apps → DeltaTor*.
 
-Windows no longer lets any program pin another program to the taskbar — since Windows 10
-1607 the shell ignores pin requests from other processes, and there is no supported API for
-an unpackaged app. DeltaTor does not pretend otherwise: `setup.exe` checks whether the app is
-pinned and, if not, the finish page tells you how to pin it yourself (right-click the taskbar
-or Start Menu entry → *Pin to taskbar*). The one method people used to reach for — invoking
-the shell's `TaskbarPin` verb — was measured on Windows 11 (build 26300) and does not work: it
-reports success, pins nothing, and launches the app as a side effect.
+On its first run DeltaTor offers to pin itself to the taskbar, and Windows shows its own
+confirmation dialog when you accept. That is the only route Windows still allows: since
+Windows 10 1607 the shell refuses pin requests from any process but itself, and Microsoft's
+guidance is explicit that the **app** — never its installer — must make the call. Measured on
+Windows 11 (build 26300): the shell's `TaskbarPin` verb reports success while pinning nothing
+and merely launching the app, and a `.lnk` dropped into the User Pinned folder is ignored.
+The installer's part is the AppUserModelID it stamps on the shortcut, which is the identity the
+app adopts at startup — without that match Windows denies the request silently. Decline once
+and the offer does not come back.
 
 The installer is per-user and does **not** ask for administrator rights (the app asks for
 elevation itself when it needs them, for the full-tunnel adapter). Your settings, remembered

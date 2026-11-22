@@ -166,4 +166,33 @@ public static class Icons
         g.DrawEllipse(pen, b.X + b.Width * 0.32f, b.Y, b.Width * 0.36f, b.Height);
         g.DrawLine(pen, b.X, b.Y + b.Height / 2f, b.Right, b.Y + b.Height / 2f);
     }
+
+    /// <summary>A pushpin, tilted like the shell's own pin glyph, for the
+    /// taskbar-pin offer. Drawn rather than typed for the same reason as
+    /// <see cref="Globe"/>: the emoji would be a tofu box without the emoji font.</summary>
+    public static void Pin(Graphics g, RectangleF b, Color color)
+    {
+        using var pen = new Pen(color, 1.6f)
+        {
+            StartCap = System.Drawing.Drawing2D.LineCap.Round,
+            EndCap = System.Drawing.Drawing2D.LineCap.Round,
+            LineJoin = System.Drawing.Drawing2D.LineJoin.Round
+        };
+        // Head: the flat cap of the pin, across the upper third.
+        g.DrawLine(pen,
+            b.X + b.Width * 0.30f, b.Y + b.Height * 0.10f,
+            b.X + b.Width * 0.70f, b.Y + b.Height * 0.10f);
+        // Shoulders tapering down to the shaft.
+        g.DrawLines(pen, new[]
+        {
+            new PointF(b.X + b.Width * 0.30f, b.Y + b.Height * 0.10f),
+            new PointF(b.X + b.Width * 0.38f, b.Y + b.Height * 0.45f),
+            new PointF(b.X + b.Width * 0.62f, b.Y + b.Height * 0.45f),
+            new PointF(b.X + b.Width * 0.70f, b.Y + b.Height * 0.10f)
+        });
+        // Needle down to the point.
+        g.DrawLine(pen,
+            b.X + b.Width * 0.50f, b.Y + b.Height * 0.45f,
+            b.X + b.Width * 0.50f, b.Y + b.Height * 0.92f);
+    }
 }

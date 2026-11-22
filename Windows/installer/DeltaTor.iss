@@ -107,8 +107,14 @@ Source: "{src}\{#PayloadDir}\*"; DestDir: "{app}"; Flags: external ignoreversion
 
 [Icons]
 ; Both shortcuts point at the app root, where the exe and its runtime live.
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\data\DeltaTor.ico"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\data\DeltaTor.ico"; Tasks: desktopicon
+;
+; AppUserModelID is set to the exe's own path, which is what the shell reports as
+; this app's identity for a plain Win32 shortcut. The app adopts the same string
+; at startup (TaskbarPin.AdoptIdentity) and that match is what lets Windows allow
+; the app's taskbar-pin request; an id that no Start Menu entry carries is
+; refused silently. It must be the exe path, not a friendly name.
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\data\DeltaTor.ico"; AppUserModelID: "{app}\{#AppExe}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\data\DeltaTor.ico"; AppUserModelID: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
 ; A successful install ends with the app running. skipifsilent keeps an
@@ -133,28 +139,10 @@ Type: files; Name: "{localappdata}\DeltaTor\install.ini"
 [Code]
 const
   StateDirName = 'DeltaTor';
-  { The literal path: the "User Pinned\TaskBar" folder is the same on Windows 10
-    and 11, and the shell-constant noun for it varies by version. }
-  PinnedDir    = '\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar';
-
-var
-  PinRequested: Boolean;
 
 function StateDir(): string;
 begin
   Result := ExpandConstant('{localappdata}\' + StateDirName);
-end;
-
-{ Is DeltaTor on the taskbar? The shell suffixes a duplicate name with " (2)".
-  The taskband registry blob is deliberately not consulted: it is undocumented,
-  and writing it by hand can reset the user's existing pins. }
-function IsPinnedToTaskbar(): Boolean;
-var
-  Dir: string;
-begin
-  Dir := ExpandConstant('{userappdata}' + PinnedDir);
-  Result := FileExists(Dir + '\{#AppName}.lnk')
-         or FileExists(Dir + '\{#AppName} (2).lnk');
 end;
 
 { Read a text file, tolerating failure (an empty string means "cannot tell"). }
@@ -200,6 +188,43 @@ begin
   Result := False;
 end;
 
+{ Make sure the app is closed before its files are replaced.
+
+  Installing over a running copy would otherwise fail with a file-in-use error:
+  the app runs elevated (its manifest requires it), and neither Restart Manager
+  nor this un-elevated installer can close an elevated process. So ask the user
+  to quit it, and stop rather than half-installing. A fresh install never sees
+  this - the app cannot be running out of a folder that does not exist yet. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+  Answer: Integer;
+begin
+  Result := '';
+  if not IsAppRunning() then Exit;
+
+  { A non-elevated instance can be closed for the user; an elevated one cannot,
+    so try, then check honestly. }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM {#AppExe} /T /F',
+       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(1500);
+
+  while IsAppRunning() do
+  begin
+    Answer := MsgBox(
+      'DeltaTor is still running.' + #13#10#13#10 +
+      'It runs with administrator rights, so setup cannot close it for you. ' +
+      'Please quit DeltaTor from its tray icon (or Task Manager), then choose Retry.',
+      mbError, MB_RETRYCANCEL);
+    if Answer <> IDRETRY then
+    begin
+      Result := 'DeltaTor is still running, so its files cannot be replaced.';
+      Exit;
+    end;
+    Sleep(1000);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   RecordText: string;
@@ -217,44 +242,18 @@ begin
     'InstalledAt=' + GetDateTimeString('yyyy-mm-dd hh:nn:ss', #0, #0) + #13#10;
   SaveStringToFile(StateDir() + '\install.ini', RecordText, False);
 
-  { Nothing is asked of the shell here, on purpose.
+  { No pin attempt happens here. Windows does not accept a taskbar-pin request
+    from an installer - Microsoft's own guidance is explicit ("Don't use
+    installers to call the API", learn.microsoft.com/windows/apps/develop/
+    windows-integration/pin-to-taskbar), and measurement on Windows 11 build
+    26300 confirms every installer-side route is dead: the shell's "TaskbarPin"
+    verb reports success while pinning nothing and merely launching the target,
+    and a .lnk dropped into the User Pinned folder is ignored.
 
-    The obvious call - the shell's own "pin to taskbar" verb, ShellExec
-    ('TaskbarPin', ...) on the Start Menu shortcut - is a trap. Measured on
-    Windows 11 build 26300: the call reports success, no shortcut appears in
-    %APPDATA%\...\User Pinned\TaskBar, and Windows *launches the target* instead.
-    On top of the [Run] entry below that would start the app twice, so the verb
-    is not called at all. Dropping the .lnk straight into that folder does not
-    work either: the shell does not pick it up (also measured), and writing the
-    undocumented Taskband blob by hand can reset the user's existing pins. Since
-    Windows 10 1607 the shell simply does not accept pin requests from other
-    programs, and there is no supported API for an unpackaged app - so the
-    finish page states the situation instead of faking it. }
-  if not WizardSilent() then
-    PinRequested := not IsPinnedToTaskbar();
-end;
-
-procedure CurPageChanged(CurPageID: Integer);
-var
-  Note: TNewStaticText;
-  NoteText: string;
-begin
-  if CurPageID <> wpFinished then Exit;
-  if not PinRequested then Exit;
-  if IsPinnedToTaskbar() then Exit;
-
-  NoteText :=
-    'Windows does not let an installer pin an app to the taskbar.' + #13#10 +
-    'To pin DeltaTor yourself: right-click the DeltaTor icon on the taskbar' +
-    ' (or DeltaTor in the Start menu) and choose "Pin to taskbar".';
-
-  Note := TNewStaticText.Create(WizardForm);
-  Note.Parent := WizardForm.FinishedPage;
-  Note.Left := WizardForm.FinishedLabel.Left;
-  Note.Top := WizardForm.FinishedLabel.Top + WizardForm.FinishedLabel.Height + ScaleY(12);
-  Note.Width := WizardForm.FinishedLabel.Width;
-  Note.WordWrap := True;
-  Note.Caption := NoteText;
+    The app asks instead, once, on its first run: Windows shows the user a real
+    confirmation dialog and only pins on a yes. What this installer owes that
+    path is the AppUserModelID on the shortcut above - the identity the app
+    adopts at startup. }
 end;
 
 { Close the running app before the uninstaller removes its files.

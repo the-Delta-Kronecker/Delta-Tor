@@ -163,6 +163,53 @@ public sealed class MainForm : Form
         // crash to show.
         if (LogReporter.ConsumePendingCrash() is { } crash) _pendingReport = crash;
         RefreshFromState();
+
+        // Last of the first-run asks, and only after the notices above are done
+        // with, so it never stacks on top of one. There is no installer-side way
+        // to pin the app (see TaskbarPin), so the app asks - once, and only when
+        // Windows says pinning is allowed at all.
+        BeginInvoke(PinOfferIfDue);
+    }
+
+    /// <summary>
+    /// Offer the one-time taskbar pin, if it is still due: not yet asked, the
+    /// taskbar allows pinning, and the app is not already pinned. Anything that
+    /// cannot answer (no taskbar, no such API on this build) means no offer.
+    ///
+    /// On accept Windows puts up its own confirmation dialog; a refusal is final
+    /// and recorded either way, so the question never comes back.
+    /// </summary>
+    private void PinOfferIfDue()
+    {
+        if (Config.PinOfferShown) return;
+        if (!TaskbarPin.CanOffer()) return;
+
+        _ = PinOfferAsync();
+    }
+
+    private async Task PinOfferAsync()
+    {
+        // Both the pinned check and Windows' consent dialog need a foreground
+        // window, and it has to have settled first or the request is refused.
+        await Task.Delay(600);
+        Activate();
+        if (await TaskbarPin.IsPinnedAsync())
+        {
+            Config.PinOfferShown = true;
+            return;
+        }
+
+        using var dialog = new PinOfferDialog();
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            Config.PinOfferShown = true;
+            return;
+        }
+
+        // The user accepted: Windows shows the real confirmation now. Only a
+        // positive answer is final; if Windows declined (policy, or the user
+        // said no there), nothing is recorded so a later launch can retry.
+        if (await TaskbarPin.RequestAsync()) Config.PinOfferShown = true;
     }
 
     protected override void OnHandleCreated(EventArgs e)
