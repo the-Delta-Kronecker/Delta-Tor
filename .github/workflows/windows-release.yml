@@ -288,88 +288,52 @@ jobs:
           }
           Write-Host "The exe is signed by the pinned certificate $pin"
 
-      - name: Package the release zip
+      - name: Package the release installer and zip
+        # One publish output, one staging routine (build-installer.ps1), two
+        # deliverables: the folder a user extracts (setup.exe beside the
+        # deltator/ payload) and the portable zip of that same tree. The staged
+        # layout therefore exists in a single place and cannot drift between
+        # them. -SkipPublish reuses the signed publish output from the step
+        # above, so the exe inside the installer is the one already verified.
         shell: pwsh
         env:
+          VERSION: ${{ steps.version.outputs.version }}
           TAG_NAME: ${{ steps.tag.outputs.tag }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          # A root folder inside the zip, so unpacking never scatters the app
-          # over whatever directory the user happened to be in.
-          $stage = "dist/stage/DeltaTor"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          ./Windows/installer/build-installer.ps1 `
+            -Version $env:VERSION -Tag $env:TAG_NAME -SkipPublish `
+            -SignPfx signing.pfx -SignPassword $env:WINDOWS_CERT_PASSWORD
 
-          # The exe and the whole self-contained .NET runtime it starts from
-          # (apphost, entry assembly, deps and runtime config, hostfxr /
-          # hostpolicy / coreclr and every framework assembly) stay at the
-          # root: the host resolves them before any app code runs, and a user
-          # installs nothing. Our own managed assemblies and all data files
-          # ship under data/, where Program.PrepareAppDirectory points the app.
-          $out = "Windows/src/DeltaTor.App/bin/Release/net8.0-windows10.0.19041.0/win-x64/publish"
-          $data = "$stage/data"
-          New-Item -ItemType Directory -Force -Path $data | Out-Null
-
-          # The runtime first: copy the whole publish output to the root, then
-          # move our own files out of it into data/.
-          Get-ChildItem -Force $out | ForEach-Object {
-            Copy-Item -Recurse $_.FullName $stage
-          }
-          $moveToData = @(
-            "DeltaTor.Core.dll", "DeltaTor.Native.dll", "Se7enTun.dll",
-            "DeltaTor.Core.pdb", "DeltaTor.Native.pdb", "Se7enTun.pdb",
-            "DeltaTor.ico", "torrc-default", "wintun.dll",
-            "bridges", "geoip", "flags", "Resources")
-          foreach ($name in $moveToData) {
-            $src = Join-Path $stage $name
-            if (Test-Path $src) { Move-Item -Force $src (Join-Path $data $name) }
-          }
-          Copy-Item -Recurse "Windows/vendor" "$data/vendor"
-
-          # Same layout gate as the build workflow: a silent fall back to the
-          # old shape would only fail on a user's machine.
-          foreach ($f in @(
-            "$stage/DeltaTor.exe",
-            "$stage/DeltaTor.dll",
-            "$stage/DeltaTor.deps.json",
-            "$stage/DeltaTor.runtimeconfig.json",
-            "$stage/hostfxr.dll",
-            "$stage/hostpolicy.dll",
-            "$stage/coreclr.dll",
-            "$stage/System.Private.CoreLib.dll",
-            "$stage/System.Windows.Forms.dll",
-            "$data/DeltaTor.Core.dll",
-            "$data/DeltaTor.Native.dll",
-            "$data/Se7enTun.dll",
-            "$data/wintun.dll",
-            "$data/Resources/tun2socks/tun2socks.exe",
-            "$data/Resources/tun2socks/wintun.dll",
-            "$data/flags/de.png",
-            "$data/torrc-default")) {
-            if (-not (Test-Path $f)) { Write-Host "::error::missing $f"; exit 1 }
-          }
-          # Nothing app-specific may be left at the root: Program's resolver
-          # expects the app assemblies under data/, and a leftover root copy
-          # would shadow the shipped one on an in-place upgrade.
-          $stray = @($moveToData | Where-Object { Test-Path (Join-Path $stage $_) })
-          if ($stray.Count -gt 0) {
-            Write-Host "::error::app files left at the root: $($stray -join ', ')"
+          # Fail closed on the two things a user actually looks at: an unsigned
+          # installer would show an "unidentified program" warning, and a payload
+          # that forgot the Tor bundle would install an app that cannot connect.
+          $setup = "dist/release/deltator-$($env:TAG_NAME)-windows-x64/setup.exe"
+          if (-not (Test-Path $setup)) { Write-Host "::error::no $setup"; exit 1 }
+          $sig = Get-AuthenticodeSignature -FilePath $setup
+          if ($sig.Status -ne 'Valid') {
+            Write-Host "::error::$setup is not validly signed ($($sig.Status))"
             exit 1
           }
+          Write-Host "$setup signed by $($sig.SignerCertificate.Subject)"
 
-          Compress-Archive -Path "dist/stage/DeltaTor" -DestinationPath "dist/deltator-$($env:TAG_NAME)-windows-x64.zip" -Force
-          Get-ChildItem dist/*.zip
-
-      - name: Upload the release zip
+      - name: Upload the release installer and zip
         uses: actions/upload-artifact@v4
         with:
           name: deltator-release-windows
-          path: dist/*.zip
+          path: |
+            dist/release/*.zip
+            dist/release/deltator-*-windows-x64/setup.exe
           if-no-files-found: error
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
-          files: dist/*.zip
+          # The portable zip, plus the installer on its own for users who already
+          # have the payload folder. The full installer folder travels as the zip.
+          files: |
+            dist/release/*.zip
+            dist/release/deltator-*-windows-x64/setup.exe
           generate_release_notes: true

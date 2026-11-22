@@ -1,22 +1,26 @@
 namespace DeltaTor.Core;
 
 /// <summary>
-/// Where the app keeps its files: the <c>data</c> folder next to DeltaTor.exe.
-/// A portable app writes nothing outside its own folder — this is the Windows
-/// counterpart of Android's app-private filesDir.
+/// Where the app keeps its files.
 ///
-/// The folder is the single movers' lever: the self-contained .NET runtime
-/// (the apphost, the entry assembly, the framework assemblies and the host
-/// files the runtime reads before any app code runs) sits at the root, while
-/// every other shipped file — the app's own managed assemblies, the Tor bundle,
-/// the bundled assets, the Wintun data plane — lives under <c>data</c>, so
-/// moving the runtime's base directory at startup (see
-/// <c>Program.PrepareAppDirectory</c>) makes the whole app follow.
+/// Two roots, because the app ships in two shapes:
+/// <list type="bullet">
+/// <item><see cref="Assets"/> is the shipped-files root — the <c>data</c> folder
+/// next to DeltaTor.exe. Read-only in an installed copy (it sits in Program
+/// Files), and it is where the app finds its assemblies, the Tor bundle, the
+/// bundled bridge lists and the shipped torrc default.</item>
+/// <item><see cref="Root"/> is the state root — everything the app writes:
+/// prefs.json, torrc.template, the bridge caches, the memory pool, the route
+/// snapshot, the recorded logs and the per-runner tor data.</item>
+/// </list>
 ///
-/// Everything stateful lives under <see cref="Root"/>: prefs.json,
-/// torrc.template, the bridge caches, the memory pool, the route snapshot,
-/// the recorded logs and the per-runner tor data. Subfolders (bridges/, tor/,
-/// cache/, logs/) keep the top level from filling up.
+/// For an unpacked portable copy the two are the same folder: a portable app
+/// writes nothing outside itself, this being the Windows counterpart of
+/// Android's app-private filesDir. For a copy that <c>setup.exe</c> installed
+/// (the <c>install.ini</c> record in %LOCALAPPDATA% proves it, see
+/// <see cref="InstallRecord"/>), state moves to %LOCALAPPDATA%\DeltaTor, so the
+/// program folder stays a pure payload and uninstalling does not take the
+/// user's settings with it.
 ///
 /// <see cref="MigratePortableLayout"/> moves the state an older build kept next
 /// to the exe into <see cref="Root"/>, and <see cref="MigrateLegacy"/> copies
@@ -27,10 +31,42 @@ namespace DeltaTor.Core;
 public static class AppPaths
 {
     /// <summary>
-    /// Portable data root: the <c>data</c> folder next to the exe. Set through
-    /// APP_CONTEXT_BASE_DIRECTORY at startup, so this is just a read of it.
+    /// The shipped-files root: the <c>data</c> folder next to the exe. Set
+    /// through APP_CONTEXT_BASE_DIRECTORY at startup, so this is just a read of
+    /// it. Assets are never written at runtime; everything writable goes to
+    /// <see cref="Root"/>.
     /// </summary>
-    public static readonly string Root = AppContext.BaseDirectory;
+    public static readonly string Assets = AppContext.BaseDirectory;
+
+    /// <summary>
+    /// State root: <see cref="Assets"/> for a portable copy, or
+    /// %LOCALAPPDATA%\DeltaTor when setup.exe installed this one.
+    /// </summary>
+    public static readonly string Root = ResolveStateRoot();
+
+    /// <summary>
+    /// Pick the state root: the installed location when <c>install.ini</c>
+    /// describes <em>this</em> program folder, otherwise the portable one.
+    /// Best-effort — any failure leaves the portable layout, which always works.
+    /// </summary>
+    private static string ResolveStateRoot()
+    {
+        try
+        {
+            // The exe sits at the install root and the app's files in data/, so
+            // the program folder is the parent of the shipped-files root.
+            var programDir = Path.GetDirectoryName(
+                Path.TrimEndingDirectorySeparator(Assets));
+            if (string.IsNullOrEmpty(programDir)) return Assets;
+            if (!InstallRecord.Matches(programDir)) return Assets;
+            Directory.CreateDirectory(InstallRecord.Directory);
+            return InstallRecord.Directory;
+        }
+        catch
+        {
+            return Assets;
+        }
+    }
 
     /// <summary>Cached bridge list files (Android: filesDir/bridges).</summary>
     public static readonly string BridgesDir = Path.Combine(Root, "bridges");
@@ -79,6 +115,14 @@ public static class AppPaths
     {
         try
         {
+            // An installed copy has no older portable layout to migrate: setup.exe
+            // laid down a fresh tree, and its data/ folder holds the *shipped*
+            // files (bundled bridge lists, geoip) rather than someone's state.
+            // Copying those into the state root would present bundled bridges as
+            // a downloaded cache, so migration only applies while the two roots
+            // are the same folder.
+            if (!SamePath(Assets, Root)) return;
+
             // The exe sits at the root and the entry assembly next to it; using
             // its location (not ProcessPath) also covers `dotnet DeltaTor.dll`.
             var entry = System.Reflection.Assembly.GetEntryAssembly()?.Location;
@@ -124,24 +168,30 @@ public static class AppPaths
     private static readonly string[] LegacyRootDirs = { "bridges", "logs", "cache", "tor" };
 
     /// <summary>
-    /// One-time copy from the pre-portable locations into the app folder.
+    /// One-time copy from the pre-portable locations into the state root.
     /// Every item is copied only while its portable counterpart is missing,
-    /// and directories merge file-by-file, so nothing the portable copy has
-    /// already written is ever overwritten. Best-effort: a failed copy means
-    /// a fresh start, never a failed launch.
+    /// and directories merge file-by-file, so nothing already written is
+    /// overwritten. Best-effort: a failed copy means a fresh start, never a
+    /// failed launch.
+    ///
+    /// Skipped when <see cref="Root"/> is not %LOCALAPPDATA%\DeltaTor: an
+    /// installed copy already draws from that very folder, and merging a
+    /// directory into itself would only walk it for nothing.
     /// </summary>
     public static void MigrateLegacy()
     {
         try
         {
+            var local = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeltaTor");
+            if (SamePath(local, Root)) return;
+
             var roaming = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DeltaTor");
             CopyFileIfMissing(
                 Path.Combine(roaming, "prefs.json"),
                 Path.Combine(Root, "prefs.json"));
 
-            var local = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeltaTor");
             if (!Directory.Exists(local)) return;
             foreach (var entry in Directory.EnumerateFileSystemEntries(local))
             {
@@ -153,6 +203,22 @@ public static class AppPaths
         catch
         {
             // Migration is best-effort; the app must start either way.
+        }
+    }
+
+    /// <summary>Case-insensitive full-path comparison; false when either is unusable.</summary>
+    private static bool SamePath(string a, string b)
+    {
+        try
+        {
+            return string.Equals(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
         }
     }
 

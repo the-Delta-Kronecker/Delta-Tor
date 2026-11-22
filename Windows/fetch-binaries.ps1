@@ -49,10 +49,16 @@
 [CmdletBinding()]
 param(
     [switch]$CI,
-    [string]$CacheRoot = (Split-Path -Parent $PSScriptRoot)
+    [string]$CacheRoot = ""
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Not in the param block: Windows PowerShell 5.1 evaluates $PSScriptRoot there as
+# an empty string, which made every local run die in Split-Path before doing
+# anything. CI uses pwsh 7, where the param-block form happens to work, so the
+# bug only ever bit a developer on this machine.
+if (-not $CacheRoot) { $CacheRoot = Split-Path -Parent $PSScriptRoot }
 
 $Version   = '16.0.1'
 $BaseName  = "tor-expert-bundle-windows-x86_64-$Version"

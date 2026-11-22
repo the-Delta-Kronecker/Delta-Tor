@@ -91,9 +91,10 @@ that still gets through on heavily filtered networks.
   per-transport log viewer with filters on Android (Windows writes the same categories
   to daily files under `logs/`), and a startup language picker (English,
   Russian or Persian) that the first-run, Tun-mode and proxy-chain notices follow.
-- **A portable Windows twin** — the same app, same race engine, same memory and settings,
-  with system-proxy and full-tunnel modes and a tray icon, shipped as a zip you unpack
-  anywhere.
+- **A Windows twin that installs like anything else** — the same app, same race engine, same
+  memory and settings, with system-proxy and full-tunnel modes and a tray icon: `setup.exe`
+  beside the app, a desktop shortcut, an entry in *Installed apps*, and the portable folder
+  right there if you would rather install nothing.
 - **No accounts, no analytics, no telemetry, no automatic crash reporting** on the main builds.
   If a connection fails, the app offers to hand you a log archive to send to the maintainer, and
   only you can send it.
@@ -108,20 +109,50 @@ Grab the asset you need from the
 | `deltator-vX.Y.Z-arm64-v8a.apk` | almost every phone and tablet made in the last decade | ~22 MB |
 | `deltator-vX.Y.Z-armeabi-v7a.apk` | 32-bit ARM devices | ~22 MB |
 | `deltator-vX.Y.Z-universal.apk` | anything else, carries every ABI | ~38 MB |
-| `deltator-vX.Y.Z-windows-x64.zip` | Windows 10/11 on 64-bit Intel/AMD | ~90 MB |
+| `deltator-vX.Y.Z-windows-x64.zip` | Windows 10/11 on 64-bit Intel/AMD — installer + portable payload | ~90 MB |
 
 Requirements: Android 7.0 (API 24) or newer, or 64-bit Windows 10/11. The Windows zip
 needs no .NET install — the runtime is bundled inside it. `x86` Android payloads
 only contain the tunnel component, so the app is meant for real ARM devices, not emulators.
 
-The Windows build is self-contained: unpack it anywhere and run `DeltaTor.exe`; there is
-nothing to install first. The exe plus the .NET runtime files it starts from stay at the
-root; the app's own assemblies, the Tor bundle, the bundled assets, the Wintun data plane
-and all state live in the `data/` folder next to it. Move or back up that whole folder and
-the app travels with it. Upgrading in place is supported: state an older build left next
-to the exe is copied into `data/` on first launch. Full-tunnel mode asks Windows
-for administrator rights when it starts (the route table and the TUN adapter need
-them); the other modes run without elevation.
+### Installing on Windows
+
+Extract the zip and run **`setup.exe`** from the extracted folder:
+
+```
+deltator-vX.Y.Z-windows-x64/
+  setup.exe
+  deltator/          <- the app, including the Tor bundle and the .NET runtime
+```
+
+`setup.exe` asks for an install folder (default `%LOCALAPPDATA%\Programs\DeltaTor`, yours to
+change), offers a desktop shortcut, and ends by launching the app. Uninstalling is the usual
+*Settings → Apps → Installed apps → DeltaTor*.
+
+Windows no longer lets any program pin another program to the taskbar — since Windows 10
+1607 the shell ignores pin requests from other processes, and there is no supported API for
+an unpackaged app. DeltaTor does not pretend otherwise: `setup.exe` checks whether the app is
+pinned and, if not, the finish page tells you how to pin it yourself (right-click the taskbar
+or Start Menu entry → *Pin to taskbar*). The one method people used to reach for — invoking
+the shell's `TaskbarPin` verb — was measured on Windows 11 (build 26300) and does not work: it
+reports success, pins nothing, and launches the app as a side effect.
+
+The installer is per-user and does **not** ask for administrator rights (the app asks for
+elevation itself when it needs them, for the full-tunnel adapter). Your settings, remembered
+bridges and logs live in `%LOCALAPPDATA%\DeltaTor`, so uninstalling does not delete them
+unless you say yes at the prompt. `setup.exe` needs its `deltator` folder beside it: it
+copies the app rather than containing it, which is why it is a few megabytes. On first launch
+an already-installed older copy is upgraded in place.
+
+**Rather not install anything?** The `deltator` folder next to `setup.exe` *is* the portable
+app: run `deltator\DeltaTor.exe` directly (or copy that folder anywhere). It then keeps its
+settings inside its own folder and leaves no trace on the machine — the exe plus the .NET
+runtime files it starts from stay at the root; the app's own assemblies, the Tor bundle, the
+bundled assets, the Wintun data plane and all state live in the `data/` folder next to it.
+Move or back up that whole folder and the app travels with it. Upgrading in place is
+supported: state an older build left next to the exe is copied into `data/` on first launch.
+Full-tunnel mode asks Windows for administrator rights when it starts (the route table and
+the TUN adapter need them); the other modes run without elevation.
 
 ## Using the app (Android)
 
@@ -141,7 +172,7 @@ them); the other modes run without elevation.
 ## Windows
 
 The Windows client is the same app — same race engine, same memory runner, same settings —
-ported to .NET 8 / WinForms and shipped as a portable zip:
+ported to .NET 8 / WinForms, shipped as an installer with the portable folder inside it:
 
 - **Full tunnel** (default) — the whole machine routes through Tor over a TUN adapter, with
   bypass routes for Tor's own traffic so the tunnel never loops into itself. Asks for elevation.
@@ -283,18 +314,30 @@ bash Windows/native/build-hev.sh          # from an MSYS2 shell: builds hev-sock
 dotnet build Windows/DeltaTor.sln -c Release
 ```
 
+The release layout — `setup.exe` beside the `deltator/` payload, plus the portable zip of that
+same tree — comes from one script, so CI and a local build cannot disagree about it:
+
+```powershell
+./Windows/installer/build-installer.ps1   # needs Inno Setup 6 (winget install JRSoftware.InnoSetup)
+```
+
+It publishes the app, stages the payload, checks the layout (the runtime at the root, the app
+and its data under `data/`, the Tor bundle present) and calls ISCC. `-SkipPublish` reuses an
+existing publish output, `-SignPfx <file>` signs `setup.exe` and its uninstaller.
+
 Windows release code signing reads `WINDOWS_CERT_BASE64` plus `WINDOWS_CERT_PASSWORD`; the
 signer certificate's SHA-256 is pinned in `Windows/release-signing-cert.sha256` and the
-release workflow fails closed until it matches. Never commit the pfx.
+release workflow fails closed until it matches. The same certificate signs `setup.exe`.
+Never commit the pfx.
 
 ### CI
 
 | Workflow | Trigger | Does |
 |---|---|---|
 | `android-build.yml` | push to `main`, manual | debug APK, sources and native symbols as artifacts |
-| `windows-build.yml` | push to `main`, PRs, manual | portable Windows zip, sources and native symbols as artifacts |
+| `windows-build.yml` | push to `main`, PRs, manual | Windows installer + portable app, sources and native symbols as artifacts |
 | `release.yml` | tag `v*`, manual with a tag input | signed APKs, signature verification, GitHub release |
-| `windows-release.yml` | tag `v*`, manual with a tag input | signed Windows zip (Authenticode + signer pin), GitHub release |
+| `windows-release.yml` | tag `v*`, manual with a tag input | signed Windows installer folder + portable zip (Authenticode + signer pin), GitHub release |
 
 All workflows install their own SDK/build tools and pinned toolchain, so no runner setup is
 needed. One `v*` tag publishes both platforms' assets to the same GitHub release.

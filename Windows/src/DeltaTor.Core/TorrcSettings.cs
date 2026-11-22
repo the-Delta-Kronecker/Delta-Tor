@@ -153,7 +153,10 @@ ConfluxSetRttPct 10";
         _shippedDefaultLoaded = true;
         try
         {
-            var path = Path.Combine(AppPaths.Root, ShippedDefaultFile);
+            // A shipped file, so it comes from the assets root and not from the
+            // state root: an installed copy keeps state in %LOCALAPPDATA% and
+            // the torrc default stays where the build put it.
+            var path = Path.Combine(AppPaths.Assets, ShippedDefaultFile);
             if (!File.Exists(path)) return _shippedDefault = null;
             var lines = File.ReadAllLines(path)
                 .Select(l => l.Trim())

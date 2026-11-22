@@ -69,95 +69,46 @@ jobs:
             exit 1
           }
 
-      - name: Package the three artifacts
+      - name: Package the installer, the portable app and the sources
+        # The portable staging, the setup.exe build and the layout gates all live
+        # in build-installer.ps1, which the release workflow calls too: one
+        # definition of the shipped layout, exercised on every push.
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force -Path dist/stage | Out-Null
-
-          # 1. The portable app itself, in the layout a user unpacks. The exe
-          #    and the whole self-contained .NET runtime it starts from (the
-          #    apphost, the entry assembly, deps and runtime config, hostfxr /
-          #    hostpolicy / coreclr and every framework assembly) MUST stay at
-          #    the root: the host resolves them before any app code runs. Our
-          #    own managed assemblies and all data files move under data/, where
-          #    Program.PrepareAppDirectory points the app. Staged as a plain
-          #    folder, NOT a zip: upload-artifact wraps everything in its own
-          #    zip, so zipping here too would make users extract twice.
-          $out = "Windows/src/DeltaTor.App/bin/Release/net8.0-windows10.0.19041.0/win-x64/publish"
-          $stage = "dist/stage/deltator-debug-windows"
-          $data = "$stage/data"
-          New-Item -ItemType Directory -Force -Path $data | Out-Null
-
-          # The runtime first: copy the whole publish output to the root, then
-          # move our own files out of it into data/.
-          Get-ChildItem -Force $out | ForEach-Object {
-            Copy-Item -Recurse $_.FullName $stage
-          }
-          $moveToData = @(
-            "DeltaTor.Core.dll", "DeltaTor.Native.dll", "Se7enTun.dll",
-            "DeltaTor.Core.pdb", "DeltaTor.Native.pdb", "Se7enTun.pdb",
-            "DeltaTor.ico", "torrc-default", "wintun.dll",
-            "bridges", "geoip", "flags", "Resources")
-          foreach ($name in $moveToData) {
-            $src = Join-Path $stage $name
-            if (Test-Path $src) { Move-Item -Force $src (Join-Path $data $name) }
-          }
-          Copy-Item -Recurse "Windows/vendor" "$data/vendor"
-
-          # The runtime at the root and the app's own files under data/. The
-          # layout is load-bearing: Program.PrepareAppDirectory reads the
-          # assemblies and wintun.dll from data/, so silently shipping the old
-          # shape would only fail on a user's machine.
-          foreach ($f in @(
-            "$stage/DeltaTor.exe",
-            "$stage/DeltaTor.dll",
-            "$stage/DeltaTor.deps.json",
-            "$stage/DeltaTor.runtimeconfig.json",
-            "$stage/hostfxr.dll",
-            "$stage/hostpolicy.dll",
-            "$stage/coreclr.dll",
-            "$stage/System.Private.CoreLib.dll",
-            "$stage/System.Windows.Forms.dll",
-            "$data/DeltaTor.Core.dll",
-            "$data/DeltaTor.Native.dll",
-            "$data/Se7enTun.dll",
-            "$data/wintun.dll",
-            "$data/Resources/tun2socks/tun2socks.exe",
-            "$data/Resources/tun2socks/wintun.dll",
-            "$data/flags/de.png",
-            "$data/torrc-default")) {
-            if (-not (Test-Path $f)) { Write-Host "::error::missing $f"; exit 1 }
-          }
-          # Nothing app-specific may be left at the root: Program's resolver
-          # expects the app assemblies under data/, and a leftover root copy
-          # would shadow the shipped one on an in-place upgrade.
-          $stray = @($moveToData | Where-Object { Test-Path (Join-Path $stage $_) })
-          if ($stray.Count -gt 0) {
-            Write-Host "::error::app files left at the root: $($stray -join ', ')"
+          # Inno Setup is preinstalled on the windows runners; fail loudly rather
+          # than shipping a build with no installer if that ever changes.
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Host "::error::Inno Setup 6 (ISCC.exe) not found on the runner"
             exit 1
           }
+          ./Windows/installer/build-installer.ps1 -SkipPublish
 
-          # 2. The sources of the commit that was built, so the zip and the
-          #    app cannot disagree about what "this build" was.
+          # The sources of the commit that was built, so the artifacts and the
+          # app cannot disagree about what "this build" was.
           git archive --format=zip --output="dist/src.zip" HEAD
           Expand-Archive "dist/src.zip" -DestinationPath "dist/stage/deltator-sources"
           Remove-Item "dist/src.zip"
 
-          # 3. Managed PDBs: a stack trace from a crash is unreadable without
-          #    them. (Se7enTun ships its own pdb in its release zip.)
+          # Managed PDBs: a stack trace from a crash is unreadable without them.
+          # (Se7enTun ships its own pdb in its release zip.)
           $sym = "dist/stage/deltator-native-symbols"
           New-Item -ItemType Directory -Force -Path $sym | Out-Null
           Get-ChildItem -Recurse "Windows/src" -Filter *.pdb -ErrorAction SilentlyContinue |
             ForEach-Object { Copy-Item $_.FullName $sym }
 
-          Get-ChildItem -Recurse dist/stage | Select-Object -First 20
-
-      - name: Upload the portable app
+      - name: Upload the installer and portable app
         uses: actions/upload-artifact@v4
         with:
           name: deltator-debug-windows
-          path: dist/stage/deltator-debug-windows
+          # The whole release folder: setup.exe with its deltator/ payload beside
+          # it, ready to run. Uploaded unpacked; upload-artifact wraps it in its
+          # own zip, so zipping here too would make users extract twice.
+          path: dist/release
           if-no-files-found: error
 
       - name: Upload the sources
