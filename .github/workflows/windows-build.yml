@@ -105,10 +105,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: deltator-debug-windows
-          # The whole release folder: setup.exe with its deltator/ payload beside
-          # it, ready to run. Uploaded unpacked; upload-artifact wraps it in its
-          # own zip, so zipping here too would make users extract twice.
-          path: dist/release
+          # The release folder only, not the zip of it: setup.exe with its
+          # deltator/ payload beside it, ready to run. upload-artifact wraps
+          # everything in its own zip, so including the .zip too would ship the
+          # same ~90 MB twice.
+          path: dist/release/deltator-*-windows-x64
           if-no-files-found: error
 
       - name: Upload the sources

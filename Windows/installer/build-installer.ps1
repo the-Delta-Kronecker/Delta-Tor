@@ -197,7 +197,10 @@ if ($stray.Count -gt 0) {
 
 # --- 3. the installer --------------------------------------------------------
 Write-Host "==> compiling setup.exe"
-$isccArgs = @("/DAppVersion=$Version")
+# /O puts setup.exe in the release folder beside the payload. Without it ISCC
+# writes to Windows/installer/Output/, which is not where the layout needs it and
+# is not a path anything downstream looks at.
+$isccArgs = @("/DAppVersion=$Version", "/O$root")
 if ($SignToolCommand) {
     # /D drives the [Setup] SignTool directive; /S defines the tool it names.
     $isccArgs += "/DSignWith=signtool"

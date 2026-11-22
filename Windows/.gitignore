@@ -8,3 +8,7 @@ native/hev-socks5-tunnel/
 bin/
 obj/
 *.user
+
+# Inno Setup's default output folder, used when ISCC is run without /O (our
+# build script always passes /O, but a manual compile in the IDE would not).
+installer/Output/
