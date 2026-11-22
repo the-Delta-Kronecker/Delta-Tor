@@ -129,32 +129,76 @@ deltator-vX.Y.Z-windows-x64/
 change), offers a desktop shortcut, and ends by launching the app. Uninstalling is the usual
 *Settings → Apps → Installed apps → DeltaTor*.
 
+#### Where the files go
+
+An installed copy keeps two folders apart, so uninstalling can offer to keep your settings and
+an upgrade can replace the program wholesale.
+
+**The program** — `%LOCALAPPDATA%\Programs\DeltaTor` (or wherever you pointed the installer):
+
+```
+DeltaTor.exe                  the launcher
+hostfxr.dll, coreclr.dll,     the self-contained .NET runtime: it must stay at
+System.*.dll, ...             the root, the host loads it before any app code runs
+data\
+  DeltaTor.Core.dll,          the app's own assemblies
+  DeltaTor.Native.dll,
+  Se7enTun.dll, wintun.dll
+  Resources\tun2socks\        the Wintun data plane (tun2socks.exe)
+  vendor\tor-expert-bundle-*  Tor: tor.exe, lyrebird.exe, geoip
+  bridges\, geoip\, flags\    bundled fallbacks and country flags
+  DeltaTor.ico                the icon the shortcuts and the tray use
+  torrc-default               the shipped torrc template
+```
+
+**Your data** — `%LOCALAPPDATA%\DeltaTor`, alongside the program rather than inside it:
+
+```
+install.ini            the record: which folder the app was installed into
+prefs.json             your settings (language, mode, transports, exit countries)
+bridge-memory.json     the bridges that worked on your network, with counts
+bridges\               the downloaded bridge list cache (refreshed daily)
+tor\                   Tor's own state per runner (consensus, guards)
+proxy_chain.json       the VPN Gate server pool
+torrc.template         your edited torrc, if you changed it
+tor_last.torrc         the torrc written for the last connect
+logs\                  recorded connection logs, only while recording is on
+cache\exports\         log-archive zips you generated
+install-state.json, crash-pending.txt, tunlog.txt
+```
+
+`install.ini` is what links the two: the app reads it, recognises the folder it is running
+from, and keeps state in `%LOCALAPPDATA%\DeltaTor` rather than next to the exe. Deleting that
+file by hand makes the app behave like the portable copy below. Uninstalling always removes
+`install.ini`, and asks before deleting the rest.
+
 On its first run DeltaTor offers to pin itself to the taskbar, and Windows shows its own
 confirmation dialog when you accept. That is the only route Windows still allows: since
 Windows 10 1607 the shell refuses pin requests from any process but itself, and Microsoft's
 guidance is explicit that the **app** — never its installer — must make the call. Measured on
 Windows 11 (build 26300): the shell's `TaskbarPin` verb reports success while pinning nothing
-and merely launching the app, and a `.lnk` dropped into the User Pinned folder is ignored.
-The installer's part is the AppUserModelID it stamps on the shortcut, which is the identity the
-app adopts at startup — without that match Windows denies the request silently. Decline once
-and the offer does not come back.
+and merely launching the app, and a `.lnk` dropped into the User Pinned folder is ignored. The
+installer's part is the AppUserModelID it stamps on the shortcut, which is the identity the app
+adopts at startup — without that match Windows denies the request silently. Decline once and
+the offer does not come back.
 
 The installer is per-user and does **not** ask for administrator rights (the app asks for
-elevation itself when it needs them, for the full-tunnel adapter). Your settings, remembered
-bridges and logs live in `%LOCALAPPDATA%\DeltaTor`, so uninstalling does not delete them
-unless you say yes at the prompt. `setup.exe` needs its `deltator` folder beside it: it
-copies the app rather than containing it, which is why it is a few megabytes. On first launch
-an already-installed older copy is upgraded in place.
+elevation itself when it needs them, for the full-tunnel adapter). `setup.exe` needs its
+`deltator` folder beside it: it copies the app rather than containing it, which is why it is a
+few megabytes. On first launch an already-installed older copy is upgraded in place.
 
 **Rather not install anything?** The `deltator` folder next to `setup.exe` *is* the portable
-app: run `deltator\DeltaTor.exe` directly (or copy that folder anywhere). It then keeps its
-settings inside its own folder and leaves no trace on the machine — the exe plus the .NET
-runtime files it starts from stay at the root; the app's own assemblies, the Tor bundle, the
-bundled assets, the Wintun data plane and all state live in the `data/` folder next to it.
-Move or back up that whole folder and the app travels with it. Upgrading in place is
-supported: state an older build left next to the exe is copied into `data/` on first launch.
-Full-tunnel mode asks Windows for administrator rights when it starts (the route table and
-the TUN adapter need them); the other modes run without elevation.
+app: run `deltator\DeltaTor.exe` directly (or copy that folder anywhere). It writes nothing
+outside itself — no `%LOCALAPPDATA%\DeltaTor` at all, so settings, caches and logs all land in
+its own `data\` folder beside the exe. Move or back up that whole folder and the app travels
+with it, settings included. Upgrading in place is supported: state an older build left next to
+the exe is copied into `data/` on first launch. Full-tunnel mode asks Windows for
+administrator rights when it starts (the route table and the TUN adapter need them); the other
+modes run without elevation.
+
+An install that used either older layout — state next to the exe, or the pre-portable
+`%APPDATA%\DeltaTor` / `%LOCALAPPDATA%\DeltaTor` one — keeps its settings: that state is
+copied into the current location on first launch.
 
 ## Using the app (Android)
 
