@@ -3,11 +3,15 @@ using System.Runtime.InteropServices;
 namespace DeltaTor.App;
 
 /// <summary>
-/// The DWM "immersive dark mode" caption, so the system title bar and its
-/// borders match the app's dark sheet instead of shipping the default white
-/// Win32 chrome. Build 19041 (the TFM floor) answers attribute 20; older
-/// 20H1 previews only knew 19, so a failed 20 falls back to 19. The border
-/// tint is Win11-only (attribute 34) and fails harmlessly on Win10.
+/// The DWM "immersive dark mode" caption for the main window, which keeps the
+/// real system title bar and its borders and so cannot use
+/// <see cref="CardChrome"/>'s frame removal. Build 19041 (the TFM floor) answers
+/// attribute 20; older 20H1 previews only knew 19, so a failed 20 falls back to
+/// 19. The border tint is Win11-only (attribute 34) and fails harmlessly on
+/// Windows 10.
+///
+/// The app's own dialogs are borderless cards and use <see cref="CardChrome"/>
+/// instead, which drops the frame rather than tinting it.
 /// </summary>
 internal static class DarkTitleBar
 {

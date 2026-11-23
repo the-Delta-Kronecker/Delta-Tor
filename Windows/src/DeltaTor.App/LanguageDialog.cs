@@ -12,13 +12,13 @@ namespace DeltaTor.App;
 /// both platforms. It cannot be dismissed without a choice: the first-run and
 /// chain-intro notices are worded from the answer, and a default nobody picked
 /// would be the wrong one for the user who needs the picker at all.
+///
+/// Built on <see cref="CardForm"/>, which owns the card shape, fill, clip and the
+/// removal of the system frame.
 /// </summary>
-public sealed class LanguageDialog : Form
+public sealed class LanguageDialog : CardForm
 {
     private const int DialogWidth = 380;
-    private const int Pad = 20;
-    private const int ButtonHeight = 44;
-    private const int ButtonGap = 10;
     private const int ButtonsTop = 98;
 
     private readonly GradientPill _english;
@@ -30,15 +30,8 @@ public sealed class LanguageDialog : Form
 
     public LanguageDialog()
     {
-        FormBorderStyle = FormBorderStyle.None;
+        // A top-level picker: nothing owns it yet, so it centres on the screen.
         StartPosition = FormStartPosition.CenterScreen;
-        ShowInTaskbar = false;
-        KeyPreview = true;
-        AutoScaleMode = AutoScaleMode.None;
-        BackColor = DeltaTorTheme.Bg;
-        DoubleBuffered = true;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
 
         _english = MakeButton("English", 0);
         _russian = MakeButton("Русский", 1);
@@ -47,6 +40,8 @@ public sealed class LanguageDialog : Form
         _russian.Clicked += (_, _) => Pick(Config.LanguageRussian);
         _persian.Clicked += (_, _) => Pick(Config.LanguagePersian);
 
+        // Children of the form: GradientPill's transparent corners ask the
+        // parent to paint, and this form paints the card.
         Controls.Add(_english);
         Controls.Add(_russian);
         Controls.Add(_persian);
@@ -58,8 +53,10 @@ public sealed class LanguageDialog : Form
             if (Selected.Length == 0) e.Cancel = true;
         };
 
-        ClientSize = new Size(DialogWidth, ButtonsTop + ButtonHeight * 3 + ButtonGap * 2 + Pad);
         LayoutButtons();
+        // Three full-width pills stacked: the bottom of the last one is the
+        // content height (ButtonsTop + 3 rows and the two gaps between them).
+        FinishLayout(DialogWidth, ButtonsTop + ButtonHeight * 3 + ButtonGap * 2);
     }
 
     private static GradientPill MakeButton(string label, int tabIndex) => new()
@@ -84,13 +81,11 @@ public sealed class LanguageDialog : Form
 
     private void LayoutButtons()
     {
-        // Base Form construction can raise OnResize before the buttons exist.
-        if (_english is null) return;
-        var width = Math.Max(0, ClientSize.Width - Pad * 2);
+        var width = Width > 0 ? Width : DialogWidth;
         var y = ButtonsTop;
         foreach (var pill in new[] { _english, _russian, _persian })
         {
-            pill.SetBounds(Pad, y, width, ButtonHeight);
+            PlaceFull(pill, y, width);
             y += ButtonHeight + ButtonGap;
         }
     }
@@ -98,49 +93,23 @@ public sealed class LanguageDialog : Form
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
+        // Base Form construction can raise OnResize before the buttons exist.
+        if (_english is null) return;
         LayoutButtons();
-    }
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        // Dark system frame, like MainForm: the default border reads as a
-        // white edge around the dark card on Win11.
-        DarkTitleBar.Apply(Handle);
     }
 
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        // Clip the borderless window to the card's rounded outline, and put
-        // the keyboard on the first choice so Space/Enter alone are enough.
-        using (var path = DrawUtil.RoundedRect(
-            new RectangleF(0f, 0f, ClientSize.Width, ClientSize.Height), 22f))
-            Region = new Region(path);
+        // Put the keyboard on the first choice so Space/Enter alone are enough.
         _english.Focus();
     }
 
-    protected override void OnPaint(PaintEventArgs e)
+    protected override void PaintCard(Graphics g)
     {
-        base.OnPaint(e);
-        var g = e.Graphics;
-        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-
-        var rect = new RectangleF(0.5f, 0.5f, ClientSize.Width - 1f, ClientSize.Height - 1f);
-        using (var path = DrawUtil.RoundedRect(rect, 22f))
-        {
-            var top = Color.FromArgb(0xFF, 0x20, 0x24, 0x2F);
-            using (var brush = new System.Drawing.Drawing2D.LinearGradientBrush(
-                rect, top, DeltaTorTheme.Surface, 90f))
-                g.FillPath(brush, path);
-            using var pen = new Pen(DeltaTorTheme.BorderLight);
-            g.DrawPath(pen, path);
-        }
-
-        var innerW = ClientSize.Width - Pad * 2;
-        TextRenderer.DrawText(g, "Choose your language", DeltaTorTheme.Title,
-            new Rectangle(Pad, Pad, innerW, 26), DeltaTorTheme.Text,
-            TextFormatFlags.Left | TextFormatFlags.NoPadding);
+        var innerW = Width - Pad * 2;
+        Draw(g, "Choose your language", DeltaTorTheme.Title,
+            new Rectangle(Pad, Pad, innerW, 26), DeltaTorTheme.Text);
 
         // Each hint line in its own direction: the Persian one reads RTL and
         // the Russian one stays LTR, and the English heading above lets anyone

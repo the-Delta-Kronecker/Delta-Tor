@@ -262,6 +262,11 @@ public static class BridgeRace
             Error = null,
             Transports = new Dictionary<string, int>(StringComparer.Ordinal),
             Transport = "",
+            // The previous session's exit says nothing about this one.
+            ExitCode = "",
+            ExitName = "",
+            ExitIp = "",
+            ExitConfirmed = false,
             SocksEndpoint = ""
         });
         // Published because this is the connect the drawer will be describing,
@@ -556,6 +561,11 @@ public static class BridgeRace
                 Error = null,
                 Transports = new Dictionary<string, int>(StringComparer.Ordinal) { [w.Name] = 100 },
                 ConnectedAtMillis = NowMs(),
+                // A fresh proxy session: the locator has not looked yet.
+                ExitCode = "",
+                ExitName = "",
+                ExitIp = "",
+                ExitConfirmed = false,
                 SocksEndpoint = endpoint
             });
             if (sysProxy && !Config.ProxyOnlyMode)
@@ -614,6 +624,9 @@ public static class BridgeRace
             ExitCode = "",
             ExitName = "",
             ExitIp = "",
+            // The tunnel exists but nothing is known about where it exits yet;
+            // the UI keeps saying CONNECTING until the locator answers.
+            ExitConfirmed = false,
             SocksEndpoint = ""
         });
         Notify("DeltaTor", $"Connected via {w.Name} \u00b7 Tor Network", progress: false, progressValue: 0);
@@ -732,6 +745,10 @@ public static class BridgeRace
             Connected = false,
             Reconnecting = false,
             Error = null,
+            ExitCode = "",
+            ExitName = "",
+            ExitIp = "",
+            ExitConfirmed = false,
             SocksEndpoint = ""
         });
         Notify("DeltaTor", "Turning the VPN off \u2026", progress: true, progressValue: 0);
@@ -1544,28 +1561,36 @@ public static class BridgeRace
                 AppLog.I("ExitNode", $"waiting for live exit switch before locating (selected: {string.Join(",", selected)})");
                 await Task.Delay(5_000, ct);
             }
-            // With a country selection the loop retries up to six times
-            // because circuits have to rotate until one lands on a chosen
-            // country. Without one, a single probe used to be enough only in
-            // tunnel mode, where the tunnel's own traffic has already built
-            // circuits by the time the lookup runs; in the proxy modes there
-            // is no such traffic yet, and the first circuit can take longer
-            // than the probe timeout — so a plain locate also retries.
-            var tries = selected.Count == 0 ? 3 : 6;
-            for (var attempt = 1; attempt <= tries; attempt++)
+
+            // Keep probing once a minute for as long as the session is up.
+            //
+            // This is not a "try a few times then give up" lookup any more:
+            // the exit is what the UI reports as the connection's identity, and
+            // a circuit can rotate onto a different exit at any point in a long
+            // session. A fixed handful of retries left the app showing a stale
+            // or missing location for as long as it stayed connected, and the
+            // one-minute cadence is slow enough not to compete with the user's
+            // traffic for the circuit.
+            const int ProbeTimeoutMs = 8_000;
+            var first = true;
+            while (!ct.IsCancellationRequested)
             {
-                var info = ExitLocator.Locate(proxyHost, proxyPort, timeoutMs: 8_000);
+                var info = ExitLocator.Locate(proxyHost, proxyPort, timeoutMs: ProbeTimeoutMs);
                 if (info == null)
                 {
-                    AppLog.W("ExitNode", $"location probe attempt {attempt}/{tries} failed (no traffic yet?)");
+                    AppLog.W("ExitNode", "location probe found nothing (no traffic yet?)");
                 }
                 else
                 {
+                    // Publish both the location and the fact that the exit is
+                    // confirmed: the UI keeps the ring un-green until a country
+                    // is known (see VpnState.ExitConfirmed).
                     AppState.Update(s => s with
                     {
                         ExitIp = info.Ip,
                         ExitCode = info.CountryCode,
-                        ExitName = info.CountryName.Length > 0 ? info.CountryName : info.City
+                        ExitName = info.CountryName.Length > 0 ? info.CountryName : info.City,
+                        ExitConfirmed = info.CountryCode.Length > 0
                     });
                     var match = selected.Contains(info.CountryCode.ToUpperInvariant());
                     AppLog.I("ExitNode",
@@ -1574,18 +1599,21 @@ public static class BridgeRace
                             ? ""
                             : $" \u00b7 {(match ? "MATCHES " + string.Join(",", selected) : "NOT yet " + string.Join(",", selected))}") +
                         (info.Asn.Length > 0 ? $" \u00b7 {info.Asn}" : ""));
-                    if (selected.Count == 0 || match) return;
                 }
-                if (attempt < tries) await Task.Delay(8_000, ct);
-            }
-            if (selected.Count > 0)
-            {
-                AppLog.W("ExitNode", $"did not observe a {string.Join(",", selected)} exit after {tries} tries; connection still up");
+
+                // The first probe of a session is worth a fast retry: a circuit
+                // that has not carried traffic yet can miss the 8s window, and
+                // making the user wait a full minute for the first answer is
+                // what made a fresh connect look broken. After that, once a
+                // minute.
+                var delay = first ? 5_000 : 60_000;
+                first = false;
+                await Task.Delay(delay, ct);
             }
         }
         catch (OperationCanceledException)
         {
-            // Replaced by a newer locator run; this one is done.
+            // Replaced by a newer locator run, or the session was torn down.
         }
         catch (Exception e)
         {
@@ -1621,6 +1649,10 @@ public static class BridgeRace
             TorRunning = false,
             Stopping = false,
             Error = message,
+            ExitCode = "",
+            ExitName = "",
+            ExitIp = "",
+            ExitConfirmed = false,
             SocksEndpoint = ""
         });
         NotifyRemove();
@@ -1655,6 +1687,10 @@ public static class BridgeRace
             Connected = false,
             Reconnecting = false,
             Error = null,
+            ExitCode = "",
+            ExitName = "",
+            ExitIp = "",
+            ExitConfirmed = false,
             SocksEndpoint = ""
         });
         Notify("DeltaTor", "Stopping", progress: true, progressValue: 0);

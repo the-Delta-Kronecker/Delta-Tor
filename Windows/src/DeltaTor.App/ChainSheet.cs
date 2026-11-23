@@ -95,9 +95,9 @@ public sealed class ChainSheet : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        // Borderless windows still get a system frame; match MainForm so it
-        // does not read as a white edge.
-        DarkTitleBar.Apply(Handle);
+        // Drop the system frame and its own corner rounding, so this sheet's
+        // rounded path is the only outline (see CardChrome).
+        CardChrome.Apply(Handle);
     }
 
     protected override void OnLoad(EventArgs e)
@@ -122,7 +122,6 @@ public sealed class ChainSheet : Form
         using (var path = DrawUtil.RoundedRect(
             new RectangleF(0f, 0f, Width, Height), 22f))
             Region = new Region(path);
-
         // An empty list means no fetch has landed yet (first run, or the
         // background one failed): kick one off here instead of leaving the
         // user with an empty sheet.
@@ -263,14 +262,20 @@ public sealed class ChainSheet : Form
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
-        var rect = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-        using (var path = DrawUtil.RoundedRect(rect, 22f))
-        {
-            using var fill = new SolidBrush(BackColor);
+        // Fill the full client area, then stroke a hairline half a pixel inside
+        // it: the fill and the Region clip are the same path, so no unpainted
+        // sliver shows along the outline, and the 1px pen is not chopped by the
+        // clip. (Filling an inset rect and clipping to the full one used to
+        // leave a light edge at every corner.)
+        var full = new RectangleF(0f, 0f, Width, Height);
+        using (var path = DrawUtil.RoundedRect(full, 22f))
+        using (var fill = new SolidBrush(BackColor))
             g.FillPath(fill, path);
-            using var pen = new Pen(DeltaTorTheme.BorderLight);
-            g.DrawPath(pen, path);
-        }
+
+        using (var strokePath = DrawUtil.RoundedRect(
+            new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), 22f))
+        using (var pen = new Pen(DeltaTorTheme.BorderLight))
+            g.DrawPath(pen, strokePath);
 
         // Drag handle (ModalBottomSheet's handle): a short rounded bar.
         using (var path = DrawUtil.RoundedRect(

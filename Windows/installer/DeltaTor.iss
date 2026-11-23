@@ -97,9 +97,6 @@ SignedUninstaller=yes
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
-[Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
-
 [Files]
 ; The whole staged app, copied verbatim into {app}. "external" keeps it out of
 ; setup.exe; {src} is the folder setup.exe runs from (checked in InitializeSetup).
@@ -108,13 +105,18 @@ Source: "{src}\{#PayloadDir}\*"; DestDir: "{app}"; Flags: external ignoreversion
 [Icons]
 ; Both shortcuts point at the app root, where the exe and its runtime live.
 ;
+; The desktop one is unconditional, with no [Tasks] checkbox: it is created on
+; every install. It used to be an opt-out task, which left the app unfindable
+; from the desktop whenever the box was cleared by accident or by an unattended
+; install.
+;
 ; AppUserModelID is set to the exe's own path, which is what the shell reports as
 ; this app's identity for a plain Win32 shortcut. The app adopts the same string
 ; at startup (TaskbarPin.AdoptIdentity) and that match is what lets Windows allow
 ; the app's taskbar-pin request; an id that no Start Menu entry carries is
 ; refused silently. It must be the exe path, not a friendly name.
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\data\DeltaTor.ico"; AppUserModelID: "{app}\{#AppExe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\data\DeltaTor.ico"; AppUserModelID: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\data\DeltaTor.ico"; AppUserModelID: "{app}\{#AppExe}"
 
 [Run]
 ; A successful install ends with the app running. skipifsilent keeps an

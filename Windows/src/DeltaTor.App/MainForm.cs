@@ -172,18 +172,19 @@ public sealed class MainForm : Form
     }
 
     /// <summary>
-    /// Offer the one-time taskbar pin, if it is still due: not yet asked, the
-    /// taskbar allows pinning, and the app is not already pinned. Anything that
-    /// cannot answer (no taskbar, no such API on this build) means no offer.
+    /// Ask Windows to pin DeltaTor to the taskbar, once, on the first run.
     ///
-    /// On accept Windows puts up its own confirmation dialog; a refusal is final
-    /// and recorded either way, so the question never comes back.
+    /// No app-side dialog: Windows puts up its own confirmation and the user
+    /// answers there, so a second "shall we ask Windows?" prompt in between is
+    /// only a redundant click. The offer is skipped entirely when the taskbar
+    /// forbids pinning or the app is already pinned, and a refusal is recorded
+    /// so the question never comes back (a declined request leaves it unset, so
+    /// a policy that blocked it can succeed on a later launch).
     /// </summary>
     private void PinOfferIfDue()
     {
         if (Config.PinOfferShown) return;
         if (!TaskbarPin.CanOffer()) return;
-
         _ = PinOfferAsync();
     }
 
@@ -199,16 +200,6 @@ public sealed class MainForm : Form
             return;
         }
 
-        using var dialog = new PinOfferDialog();
-        if (dialog.ShowDialog(this) != DialogResult.OK)
-        {
-            Config.PinOfferShown = true;
-            return;
-        }
-
-        // The user accepted: Windows shows the real confirmation now. Only a
-        // positive answer is final; if Windows declined (policy, or the user
-        // said no there), nothing is recorded so a later launch can retry.
         if (await TaskbarPin.RequestAsync()) Config.PinOfferShown = true;
     }
 
@@ -487,7 +478,10 @@ public sealed class MainForm : Form
         }
         _wasConnectingFolded = folded;
 
-        var glow = folded || FoldedConnected;
+        // The glow means "working". A tunnel whose exit is not yet verified is
+        // still working — the locator is out — so it pulses like a connect until
+        // the country lands, then settles.
+        var glow = folded || (FoldedConnected && !_state.ExitConfirmed && !ChainConnected);
         if (glow && !_wasGlow) _ringPulseStart = now;
         _wasGlow = glow;
 
@@ -547,7 +541,8 @@ public sealed class MainForm : Form
     private static Color SubColor(VpnState state)
     {
         if (state.Stopping || state.Reconnecting) return DeltaTorTheme.AmberLight;
-        if (state.Connected) return DeltaTorTheme.GreenLight;
+        // Matches StateColor: green only once the exit is confirmed.
+        if (state.Connected) return state.ExitConfirmed ? DeltaTorTheme.GreenLight : DeltaTorTheme.AmberLight;
         return DeltaTorTheme.Muted;
     }
 
@@ -970,12 +965,12 @@ public sealed class MainForm : Form
             ? "CONNECTED"
             : UiHelpers.WordFor(
                 FoldedConnecting, s.TorRunning, FoldedConnected, s.Reconnecting, s.Stopping,
-                hasError);
+                hasError, s.ExitConfirmed || ChainConnected);
         var sub = sysLive
             ? "SYSTEM PROXY ACTIVE"
             : UiHelpers.SublineFor(
                 FoldedConnecting, s.TorRunning, FoldedConnected, s.Reconnecting, s.Stopping,
-                s.Transport, _peak, hasError);
+                s.Transport, _peak, hasError, s.ExitConfirmed || ChainConnected);
 
         using var wordFont = new Font(DeltaTorTheme.FontFamilyName, 20f, FontStyle.Bold);
         using var subFont = new Font(
@@ -1115,8 +1110,10 @@ public sealed class MainForm : Form
         // The power glyph — crisp single color: 280° arc from 310° plus the stem.
         var rg = inner * 0.46f;
         var gp = 9f;
-        var glyphColor = UiHelpers.GlyphColor(connecting,
-            FoldedConnected || SysProxyLive(_state), _state.Stopping);
+        var glyphColor = UiHelpers.GlyphColor(
+            connecting || (FoldedConnected && !_state.ExitConfirmed && !ChainConnected),
+            (FoldedConnected && (_state.ExitConfirmed || ChainConnected)) || SysProxyLive(_state),
+            _state.Stopping);
         using (var pen = new Pen(glyphColor, gp)
         {
             StartCap = System.Drawing.Drawing2D.LineCap.Round,

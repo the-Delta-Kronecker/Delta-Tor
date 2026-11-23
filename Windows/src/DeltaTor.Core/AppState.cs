@@ -91,6 +91,18 @@ public sealed record VpnState
     public string ExitIp { get; init; } = "";
 
     /// <summary>
+    /// True once the exit test has come back with a country for this session.
+    ///
+    /// The tunnel being up is not the same as the connection being usable, and
+    /// the UI must not claim "connected" (or go green) on a bare tunnel: with an
+    /// unresolved exit the user has no idea where their traffic leaves, which is
+    /// exactly the state where a broken circuit looks healthy. Cleared on every
+    /// fresh connect and on teardown, set by the first successful probe (see
+    /// BridgeRace's exit locator).
+    /// </summary>
+    public bool ExitConfirmed { get; init; }
+
+    /// <summary>
     /// Set while proxy mode is on and Tor is up, as the address to configure
     /// a client with: "socks5://127.0.0.1:9050". There is no tunnel to imply
     /// it, so it is carried explicitly.
