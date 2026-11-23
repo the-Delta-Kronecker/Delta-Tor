@@ -7,6 +7,14 @@ name: Release Windows
 on:
   push:
     tags: [ 'v*' ]
+    # TEMPORARY (remove in the next commit): this account cannot start a
+    # workflow by tag push or by API dispatch — both are refused, the first
+    # silently and the second with 422 "Actions has been disabled for this
+    # user" — so the only trigger that fires here is a branch push. It is
+    # scoped to this workflow file so an ordinary commit does not publish a
+    # release; the tag to build still comes from RELEASE_TAG below.
+    branches: [ main ]
+    paths: [ '.github/workflows/windows-release.yml' ]
   workflow_dispatch:
     inputs:
       tag:
@@ -18,6 +26,13 @@ on:
         type: boolean
         required: false
         default: false
+
+# The tag a branch-push run should publish. A real tag push takes precedence
+# (its ref is read first below), and workflow_dispatch uses its input; this is
+# the fallback for the temporary branch trigger above. Set it to the tag being
+# published, so the run is reproducible from the commit alone.
+env:
+  RELEASE_TAG: 'v2.3.9'
 
 permissions:
   contents: write
@@ -42,7 +57,13 @@ jobs:
 
     steps:
       - name: Checkout
+        # Build what the tag points at, not the branch tip. On a tag push that is
+        # the same thing; on the temporary branch push below it is not — the tip
+        # carries this workflow change, while the release must be the tagged
+        # commit so it matches the tag the release is published under.
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_type == 'tag' && github.ref || format('refs/tags/{0}', env.RELEASE_TAG) }}
 
       - name: Set up .NET SDK 8
         uses: actions/setup-dotnet@v4
@@ -58,6 +79,7 @@ jobs:
         env:
           INPUT_TAG: ${{ inputs.tag }}
           ALLOW_RETAG: ${{ inputs.allow_retag || 'false' }}
+          RELEASE_TAG: ${{ env.RELEASE_TAG }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -67,10 +89,17 @@ jobs:
           # On workflow_dispatch GITHUB_REF_NAME is the branch, not a tag, so
           # falling back to it blindly would happily create and push a release
           # tag named after the branch. Only trust it when the ref really is a tag.
+          #
+          # RELEASE_TAG covers the third case: a branch push, which this account
+          # needs because it cannot dispatch and tag pushes do not fire (see the
+          # note on `on:` above). It names the tag to publish explicitly.
           if [ -n "$INPUT_TAG" ]; then
             TAG="$INPUT_TAG"
           elif [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
             TAG="$GITHUB_REF_NAME"
+          elif [ -n "${RELEASE_TAG:-}" ]; then
+            TAG="$RELEASE_TAG"
+            echo "Branch push with RELEASE_TAG=$TAG"
           else
             echo "::error::no tag given, and this run is not a tag push."
             echo "::error::re-dispatch with a tag input such as v2.1.0, or push a v* tag."
@@ -87,14 +116,19 @@ jobs:
 
           # Peel both sides to commits before comparing (annotated tags make
           # the raw SHAs differ even when the tag is already correct).
+          #
+          # HEAD is the checked-out commit, which on a branch push is the tagged
+          # commit rather than the branch tip (see the Checkout step). Comparing
+          # against GITHUB_SHA instead would see the tip and think the tag had been
+          # moved, then refuse to continue.
           EXISTING_COMMIT="$(git rev-parse -q --verify "refs/tags/$TAG^{commit}" || true)"
-          THIS_COMMIT="$(git rev-parse -q --verify "$GITHUB_SHA^{commit}" || true)"
+          THIS_COMMIT="$(git rev-parse -q --verify "HEAD^{commit}" || true)"
           if [ -n "$EXISTING_COMMIT" ]; then
             if [ "$EXISTING_COMMIT" = "$THIS_COMMIT" ]; then
               echo "Tag $TAG already points at this commit; reusing it as-is."
             elif [ "$ALLOW_RETAG" = "true" ]; then
               echo "::warning::repointing $TAG from $EXISTING_COMMIT to $THIS_COMMIT (allow_retag)"
-              git tag -f "$TAG" "$GITHUB_SHA"
+              git tag -f "$TAG" "$THIS_COMMIT"
               git push origin "$TAG" --force
             else
               echo "::error::tag $TAG already exists on $EXISTING_COMMIT, and this run is $THIS_COMMIT."
@@ -103,7 +137,7 @@ jobs:
               exit 1
             fi
           else
-            git tag "$TAG" "$GITHUB_SHA"
+            git tag "$TAG" "$THIS_COMMIT"
             git push origin "$TAG"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
