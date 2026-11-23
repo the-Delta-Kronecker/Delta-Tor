@@ -3,26 +3,34 @@ using System.Runtime.InteropServices;
 namespace DeltaTor.App;
 
 /// <summary>
-/// Window chrome for the app's own card dialogs.
+/// The window shape and frame for the app's card dialogs, done by Windows
+/// itself rather than by clipping.
 ///
-/// These dialogs are borderless and clip themselves to a rounded path, but
-/// Windows 11 still draws its own frame around a borderless window: a 1px DWM
-/// border (which reads as a white/light hairline against the dark card) plus
-/// DWM's own corner rounding, at a different radius from the app's path. The
-/// two outlines disagree, so slivers of the system frame show outside the app's
-/// rounded corners — the stray light edge at every dialog corner.
+/// <b>Why not a clip region.</b> The obvious way to round a borderless form is
+/// <c>Region = new Region(roundedPath)</c>. That cannot look right: a Win32
+/// region is a 1-bit mask with no anti-aliasing, so the curve is cut into
+/// visible stair steps, and the aliased edge fights the smooth anti-aliased line
+/// painted just inside it. Measured on Windows 11, that is exactly what shows at
+/// every corner: jagged light pixels along the curve.
 ///
-/// The fix is to take the frame away instead of trying to match it:
+/// <b>What this does instead.</b> On Windows 11 the compositor rounds top-level
+/// windows itself, with real anti-aliasing, and can draw a themed 1px border
+/// along that curve:
 /// <list type="bullet">
-/// <item>dark mode, so anything the shell still paints is dark;</item>
-/// <item><c>DWMWA_BORDER_COLOR</c> = <c>DWMWA_COLOR_NONE</c>, which removes the
-/// 1px border outright (Windows 11 only; a harmless no-op elsewhere);</item>
-/// <item><c>DWMWA_WINDOW_CORNER_PREFERENCE</c> = <c>DWMWCP_DONOTROUND</c>, so
-/// DWM stops rounding the window and the app's own path is the only outline
-/// left to see.</item>
+/// <item><c>DWMWA_WINDOW_CORNER_PREFERENCE</c> = <c>DWMWCP_ROUND</c> — DWM rounds
+/// the window, corners clipped against the desktop behind rather than against a
+/// hard mask;</item>
+/// <item><c>DWMWA_BORDER_COLOR</c> = the app's border colour, so the hairline
+/// follows the same curve and is drawn by DWM, in one piece;</item>
+/// <item>dark mode, so the frame DWM paints is dark.</item>
 /// </list>
-/// With no system frame and no system rounding, the card's own path is the whole
-/// silhouette.
+/// With that, the card paints a plain rectangle and the corners come out correct
+/// — the app stops trying to draw a shape Windows is already drawing.
+///
+/// On Windows 10 there is no compositor rounding, so the region clip remains the
+/// only option and <see cref="UseRegionClip"/> stays true; see <see cref="CardForm"/>
+/// and <see cref="ChainSheet"/>. The radius there is the app's own and the edge
+/// is aliased, which is the best that OS can do.
 /// </summary>
 internal static class CardChrome
 {
@@ -31,8 +39,17 @@ internal static class CardChrome
     private const int DwmwaWindowCornerPreference = 33;
     private const int DwmwaBorderColor = 34;
 
-    private const int DwmcpDoNotRound = 1;
-    private const uint DwmColorNone = 0xFFFFFFFE;
+    /// <summary>DWMCP_ROUND: let the compositor round the window (Windows 11).</summary>
+    private const int DwmcpRound = 2;
+
+    /// <summary>Windows 11 is build 22000 and up.</summary>
+    private static readonly bool CompositorRounds = Environment.OSVersion.Version.Build >= 22000;
+
+    /// <summary>
+    /// True when this build cannot round a window itself, so the card has to
+    /// clip itself to a region. False on Windows 11, where DWM does it smoothly.
+    /// </summary>
+    public static bool UseRegionClip => !CompositorRounds;
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(
@@ -46,13 +63,15 @@ internal static class CardChrome
         if (DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref on, sizeof(int)) != 0)
             DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkModeBefore20H1, ref on, sizeof(int));
 
-        // Windows 11: no border at all. (COLOR_NONE is the documented sentinel;
-        // passing a normal COLORREF would paint a visible outline.)
-        var none = unchecked((int)DwmColorNone);
-        _ = DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref none, sizeof(int));
+        if (!CompositorRounds) return;
 
-        // Windows 11: do not round, so the app's own path defines the shape.
-        var noRound = DwmcpDoNotRound;
-        _ = DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref noRound, sizeof(int));
+        // Round it, and give the border the app's own hairline colour so DWM
+        // draws that curve too. Setting a border colour is also what keeps DWM
+        // from painting its default light frame on a dark window.
+        var round = DwmcpRound;
+        _ = DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref round, sizeof(int));
+
+        var border = ColorTranslator.ToWin32(DeltaTorTheme.BorderLight);
+        _ = DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref border, sizeof(int));
     }
 }
