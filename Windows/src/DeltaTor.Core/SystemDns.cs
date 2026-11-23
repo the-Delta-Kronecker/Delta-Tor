@@ -28,6 +28,78 @@ public static class SystemDns
     /// <summary>What an adapter looked like before it was pointed at Tor.</summary>
     private sealed record AdapterState(bool DhcpV4, string[] V4, string[] V6);
 
+    /// <summary>
+    /// Record an adapter's original resolvers in the durable journal, so a run
+    /// that ends without restoring them can be repaired on the next launch.
+    /// Called from <see cref="Apply"/> at the moment the state is captured.
+    /// </summary>
+    private static void Journal(string name, AdapterState state, string v4, string? v6)
+    {
+        SystemJournal.Record(s =>
+        {
+            s.Dns[name] = new SystemJournal.AdapterSnapshot
+            {
+                DhcpV4 = state.DhcpV4,
+                V4 = state.V4,
+                V6 = state.V6
+            };
+            s.DnsAppliedV4 = v4;
+            s.DnsAppliedV6 = v6;
+        });
+    }
+
+    /// <summary>
+    /// Undo resolvers a previous run left pointing at its own relay.
+    ///
+    /// Only adapters whose live resolver list is still exactly the one that run
+    /// installed are touched: if anything else is there now — the user set a
+    /// public resolver, DHCP renewed, another VPN is running — that is the
+    /// current state and must be left alone. Returns the number of adapters put
+    /// back.
+    /// </summary>
+    public static int RecoverLeftover()
+    {
+        var journal = SystemJournal.Peek();
+        if (journal is null || journal.Dns.Count == 0) return 0;
+
+        var restored = 0;
+        foreach (var (name, snap) in journal.Dns)
+        {
+            try
+            {
+                var nic = Find(name);
+                if (nic is null) continue;
+
+                // Still ours? A leftover relay address is the only thing we
+                // ever set, so the live list must be exactly that.
+                var live = nic.GetIPProperties().DnsAddresses
+                    .Where(a => a.AddressFamily == AddressFamily.InterNetwork)
+                    .Select(a => a.ToString())
+                    .ToArray();
+                if (live.Length != 1 ||
+                    !string.Equals(live[0], journal.DnsAppliedV4, StringComparison.OrdinalIgnoreCase))
+                {
+                    AppLog.I(Tag,
+                        $"leftover resolver journal for \"{name}\", but the live value ({string.Join(",", live)}) is not ours; leaving it alone");
+                    continue;
+                }
+
+                var state = new AdapterState(snap.DhcpV4, snap.V4, snap.V6);
+                RestoreV4(name, state);
+                RestoreV6(name, state);
+                restored++;
+                AppLog.I(Tag, $"restored the resolver on \"{name}\" left by an unclean shutdown");
+            }
+            catch (Exception e)
+            {
+                AppLog.W(Tag, $"could not recover the resolver on \"{name}\": {e.Message}");
+            }
+        }
+
+        if (restored > 0) Flush();
+        return restored;
+    }
+
     /// <summary>Adapters we changed, and what to put back. Only these are restored.</summary>
     private static readonly Dictionary<string, AdapterState> Saved = new(StringComparer.Ordinal);
 
@@ -175,6 +247,10 @@ public static class SystemDns
             {
                 if (!TryCapture(name, out var state)) return false;
                 Saved[name] = state;
+                // Persist what this adapter looked like, so a run that never got
+                // to restore it (a shutdown TerminateProcess would not let one)
+                // can be undone on the next launch.
+                Journal(name, state, v4, v6);
             }
 
             SetV4(name, v4);
@@ -208,8 +284,7 @@ public static class SystemDns
     }
 
     private static bool TryCapture(string name, out AdapterState state)
-    {
-        state = new AdapterState(false, Array.Empty<string>(), Array.Empty<string>());
+    {        state = new AdapterState(false, Array.Empty<string>(), Array.Empty<string>());
         var nic = Find(name);
         if (nic is null) return false;
         try
@@ -279,6 +354,19 @@ public static class SystemDns
         {
             RestoreV4(name, state);
             RestoreV6(name, state);
+        }
+
+        // Everything captured is back: drop this half of the journal so a later
+        // launch cannot mistake it for an unclean shutdown. The proxy half is
+        // owned by SystemProxy and cleared there.
+        if (saved.Count > 0)
+        {
+            SystemJournal.Record(s =>
+            {
+                s.Dns.Clear();
+                s.DnsAppliedV4 = "";
+                s.DnsAppliedV6 = null;
+            });
         }
 
         if (saved.Count > 0) AppLog.I(Tag, $"restored resolvers on {saved.Count} adapter(s)");

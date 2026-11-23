@@ -176,6 +176,30 @@ internal static class Program
         // also syncs AppLog.Enabled = Config.LoggingEnabled, which Android does
         // on the line right after Config.init.
         Config.Init();
+
+        // Repair a machine change a previous run could not undo.
+        //
+        // Windows does not run ProcessExit on shutdown (it sends
+        // WM_QUERYENDSESSION, then TerminateProcess, which runs no managed code),
+        // and a power loss or a Task Manager kill is the same. Whatever the last
+        // run had applied - the WinINET proxy, the adapters' resolvers - would
+        // then survive the reboot pointing at a relay that is no longer running,
+        // leaving the machine with no internet and no visible cause. So this runs
+        // before anything else touches the network, and before the UI is up so
+        // the first thing the user sees is a working machine.
+        if (SystemJournal.Peek() is { } leftover)
+        {
+            var dns = SystemDns.RecoverLeftover();
+            var proxy = SystemProxy.RecoverLeftover();
+            if (dns > 0 || proxy)
+                AppLog.I("Recovery",
+                    $"repaired {dns} resolver(s) and {(proxy ? "the system proxy" : "no proxy")} left by an unclean shutdown");
+            SystemJournal.Clear();
+        }
+        // Windows' shutdown path is handled in MainForm's WndProc
+        // (WM_QUERYENDSESSION): the session manager asks the window, then ends
+        // the process, and there is no second chance after that.
+
         ExitNodes.Init();
         // Android ExitNodes.loadDirectory (MainActivity 157): the capacity
         // table and the picker list both arrive in the background.
@@ -206,6 +230,11 @@ internal static class Program
         // port nobody listens on would take name resolution down with it.
         AppDomain.CurrentDomain.ProcessExit += (_, _) => TorDns.Stop();
         AppDomain.CurrentDomain.UnhandledException += (_, _) => TorDns.Stop();
+        // The WinINET proxy is a per-user registry value that outlives the
+        // process. Nothing else in the exit path clears it, so without this a
+        // clean exit still left the machine pointed at a dead port.
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => SystemProxy.Clear();
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => SystemProxy.Clear();
         // Close the recorded-log files on a clean exit. AutoFlush already put
         // every line on disk; this just releases the handles.
         AppDomain.CurrentDomain.ProcessExit += (_, _) => LogFiles.Shutdown();
@@ -228,6 +257,43 @@ internal static class Program
         ShowStartupNotices();
 
         Application.Run(new MainForm());
+    }
+
+    /// <summary>
+    /// Put the machine back the way it was found, synchronously, before Windows
+    /// ends the process on shutdown or restart.
+    ///
+    /// Called from <c>MainForm.WndProc</c> on WM_QUERYENDSESSION — the one
+    /// shutdown notification Windows actually delivers. It does not run
+    /// <c>ProcessExit</c>: after WM_QUERYENDSESSION the session manager waits
+    /// briefly and then calls TerminateProcess, which runs no managed code at
+    /// all. So the restore has to be finished before the caller returns.
+    ///
+    /// Best-effort by nature: a power cut or a Task Manager kill never reaches
+    /// this. That case is what <see cref="SystemJournal"/> exists for; this keeps
+    /// the ordinary shutdown from needing it.
+    /// </summary>
+    internal static void RestoreMachineForShutdown(string reason)
+    {
+        try
+        {
+            AppLog.I("Recovery", $"session ending ({reason}); restoring the machine");
+            // Order matters only in that both must complete: the proxy is one
+            // registry write, the resolvers are a netsh call per adapter. The
+            // Tor teardown is deliberately not run here — the session manager's
+            // patience is measured in seconds, and those processes are going away
+            // with the session regardless.
+            SystemProxy.Clear();
+            TorDns.Stop();
+            SystemJournal.Clear();
+            AppLog.I("Recovery", "machine restored before shutdown");
+        }
+        catch (Exception ex)
+        {
+            // Still shutting down. The journal stays behind and the next launch
+            // repairs whatever this missed.
+            AppLog.W("Recovery", $"restore before shutdown failed: {ex.Message}");
+        }
     }
 
     /// <summary>

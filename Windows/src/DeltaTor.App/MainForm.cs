@@ -251,6 +251,32 @@ public sealed class MainForm : Form
         base.OnFormClosing(e);
     }
 
+    private const int WmQueryEndSession = 0x0011;
+
+    /// <summary>
+    /// Windows' shutdown and restart notification.
+    ///
+    /// This is the only chance the app gets to undo what it changed on the
+    /// machine: after WM_QUERYENDSESSION the session manager waits a moment and
+    /// then calls TerminateProcess, which runs no managed code — not
+    /// ProcessExit, not any queued work. So the restore runs here, synchronously,
+    /// and the message is passed on unchanged (returning 0 would hold up the
+    /// shutdown).
+    ///
+    /// Failures are swallowed on purpose: refusing to let the user restart their
+    /// machine over a proxy setting would be far worse than the setting.
+    /// </summary>
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WmQueryEndSession)
+        {
+            Program.RestoreMachineForShutdown("WM_QUERYENDSESSION");
+            m.Result = (IntPtr)1; // TRUE: this window is ready to close
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
     /// <summary>True while Tor, the tunnel or the chain is up or changing state.</summary>
     private static bool EngineActive()
     {

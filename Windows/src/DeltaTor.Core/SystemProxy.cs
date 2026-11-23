@@ -49,7 +49,7 @@ public static class SystemProxy
                     AppLog.W("SystemProxy", "Internet Settings key missing; system proxy not set");
                     return;
                 }
-                if (!_applied)
+if (!_applied)
                 {
                     _prevEnabled = key.GetValue("ProxyEnable") is int pe && pe != 0;
                     _prevServer = key.GetValue("ProxyServer") as string ?? "";
@@ -57,13 +57,24 @@ public static class SystemProxy
                 // Bare host:port — the HTTP-proxy form the Windows settings
                 // page expects: Address 127.0.0.1, Port 9071. No scheme, no
                 // "socks=" prefix (which Windows shows as garbage and many
-                // apps turn into "http://socks=…"). The port is Tor's own
+                // apps turn into "http://socks=..."). The port is Tor's own
                 // HTTPTunnelPort, which speaks HTTP CONNECT — no custom bridge.
                 var target = $"{host}:{port}";
                 key.SetValue("ProxyEnable", 1, RegistryValueKind.DWord);
                 key.SetValue("ProxyServer", target, RegistryValueKind.String);
                 NotifyWinInet();
                 _applied = true;
+                // Journal what was here before, plus what we set: on a shutdown
+                // this app cannot react to (TerminateProcess runs no managed
+                // code) that is the difference between a working machine and one
+                // whose every request goes to a proxy nobody is running.
+                SystemJournal.Record(s =>
+                {
+                    s.ProxyCaptured = true;
+                    s.ProxyWasEnabled = _prevEnabled;
+                    s.ProxyWasServer = _prevServer;
+                    s.ProxyApplied = target;
+                });
                 AppLog.I("SystemProxy", $"System proxy set to {target} (Tor HTTPTunnelPort)");
             }
             catch (Exception e)
@@ -97,6 +108,66 @@ public static class SystemProxy
             finally
             {
                 _applied = false;
+                // Only this app's own journal entry goes; the DNS half of the
+                // same journal belongs to SystemDns and is cleared by it.
+                SystemJournal.Record(s =>
+                {
+                    s.ProxyCaptured = false;
+                    s.ProxyApplied = "";
+                });
+            }
+        }
+    }
+
+    /// <summary>
+    /// Undo a proxy a previous run left behind after a shutdown or a kill.
+    ///
+    /// Only acts when the live value is still exactly the one that run set: if
+    /// the user or another program has pointed the proxy somewhere else since,
+    /// their value is the current intent and must not be overwritten. Returns
+    /// true when a leftover was actually cleared.
+    /// </summary>
+    public static bool RecoverLeftover()
+    {
+        lock (Lock)
+        {
+            try
+            {
+                var journal = SystemJournal.Peek();
+                if (journal is null || !journal.ProxyCaptured) return false;
+
+                using var key = Registry.CurrentUser.OpenSubKey(KeyPath, writable: true);
+                if (key is null) return false;
+
+                var liveEnabled = key.GetValue("ProxyEnable") is int pe && pe != 0;
+                var liveServer = key.GetValue("ProxyServer") as string ?? "";
+
+                // The value we installed is still there: it is our leftover.
+                var ours = liveEnabled &&
+                           string.Equals(liveServer, journal.ProxyApplied, StringComparison.OrdinalIgnoreCase);
+                if (!ours)
+                {
+                    AppLog.I("SystemProxy",
+                        $"leftover proxy journal found, but the live value ({liveServer}) is not ours; leaving it alone");
+                    return false;
+                }
+
+                key.SetValue("ProxyEnable", journal.ProxyWasEnabled ? 1 : 0, RegistryValueKind.DWord);
+                key.SetValue("ProxyServer", journal.ProxyWasServer, RegistryValueKind.String);
+                NotifyWinInet();
+                AppLog.I("SystemProxy",
+                    $"cleared a leftover system proxy ({journal.ProxyApplied}) from an unclean shutdown");
+                SystemJournal.Record(s =>
+                {
+                    s.ProxyCaptured = false;
+                    s.ProxyApplied = "";
+                });
+                return true;
+            }
+            catch (Exception e)
+            {
+                AppLog.W("SystemProxy", $"could not recover a leftover proxy: {e.Message}");
+                return false;
             }
         }
     }
