@@ -412,6 +412,7 @@ jobs:
           }
           $lines | Set-Content "dist/release/SHA256SUMS.txt" -Encoding ascii
           Get-Content "dist/release/SHA256SUMS.txt"
+          Write-Host "wrote $($lines.Count) digest(s) for $($env:TAG_NAME)"
 
       - name: Upload the release installer and zip
         uses: actions/upload-artifact@v4
