@@ -26,6 +26,20 @@ jobs:
   release:
     runs-on: windows-latest
 
+    # Secrets cannot be referenced in a step's `if:` at all, so whether this
+    # release can be signed is decided once, here, into an ordinary env var that
+    # the signing steps can test. Without a certificate the run still builds and
+    # publishes — unsigned, with a checksum file — instead of dying at the first
+    # signing step. See "Signing the Windows build" in README.md.
+    #
+    # The comparison to an empty string is spelled out rather than left to
+    # truthiness: env values arrive as strings, and every non-empty string is
+    # truthy, so a bare `if: env.HAS_SIGNING_CERT` would be true even when the
+    # value is "false". The output here is the literal text "true"/"false", which
+    # the step checks compare against exactly.
+    env:
+      HAS_SIGNING_CERT: ${{ secrets.WINDOWS_CERT_BASE64 != '' && secrets.WINDOWS_CERT_PASSWORD != '' && 'true' || 'false' }}
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -113,10 +127,12 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Decode the code-signing certificate
-        # An empty secret here would decode into a 0-byte pfx and surface much
-        # later as an opaque signtool complaint. Fail here, where the reason
-        # is still obvious — and open the pfx with the password now, so a
-        # password that does not match the cert also fails here.
+        # Skipped entirely when the repo has no certificate, which is the current
+        # state: the release then ships unsigned with a SHA256SUMS file instead of
+        # failing here. With a certificate, an empty or wrong-password secret must
+        # still fail loudly — a 0-byte pfx would surface much later as an opaque
+        # signtool complaint, so it is opened right here where the reason is clear.
+        if: env.HAS_SIGNING_CERT == 'true'
         shell: pwsh
         env:
           WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
@@ -137,6 +153,26 @@ jobs:
             "signing.pfx", $env:WINDOWS_CERT_PASSWORD,
             [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable)
           Write-Host "Certificate opens: subject=$($cert.Subject), thumbprint=$($cert.Thumbprint)"
+
+      - name: Note that this release is unsigned
+        if: env.HAS_SIGNING_CERT != 'true'
+        shell: pwsh
+        env:
+          # Read again here so the message can say precisely which secret is
+          # missing, rather than only that "signing is off".
+          CERT_SET: ${{ secrets.WINDOWS_CERT_BASE64 != '' }}
+          PASS_SET: ${{ secrets.WINDOWS_CERT_PASSWORD != '' }}
+        run: |
+          Write-Host "::warning::building an UNSIGNED release (cert secret: $($env:CERT_SET), password secret: $($env:PASS_SET))"
+          "## Unsigned release" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "This repo has no complete code-signing secret pair, so setup.exe and DeltaTor.exe ship **unsigned**." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "`WINDOWS_CERT_BASE64` present: $($env:CERT_SET) — `WINDOWS_CERT_PASSWORD` present: $($env:PASS_SET)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "Windows will show an 'Unknown Publisher' prompt on install, and SmartScreen may warn." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "`SHA256SUMS.txt` in the release lists the digests, so users can verify the download by hand." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "See 'Signing the Windows build' in README.md for the free option for open-source projects." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
       - name: Fetch pinned binaries (Tor Expert Bundle 16.0.1 + Se7enTun + default torrc)
         run: ./Windows/fetch-binaries.ps1 -CI
@@ -193,6 +229,7 @@ jobs:
         # bundled upstream binaries (tor.exe, lyrebird.exe, tun2socks.exe,
         # wintun.dll) would erase their authors' signatures, which users and
         # mirrors verify. We only sign DeltaTor.exe.
+        if: env.HAS_SIGNING_CERT == 'true'
         shell: pwsh
         env:
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
@@ -244,6 +281,7 @@ jobs:
         # SHA-256 (DER) lives in Windows/release-signing-cert.sha256; the
         # digest of the shipped exe is printed into the step summary when the
         # file has no pin yet, so the first real signing run fills it in.
+        if: env.HAS_SIGNING_CERT == 'true'
         shell: pwsh
         env:
           PIN_FILE: Windows/release-signing-cert.sha256
@@ -302,21 +340,78 @@ jobs:
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
           $ErrorActionPreference = 'Stop'
-          ./Windows/installer/build-installer.ps1 `
-            -Version $env:VERSION -Tag $env:TAG_NAME -SkipPublish `
-            -SignPfx signing.pfx -SignPassword $env:WINDOWS_CERT_PASSWORD
+          # HAS_SIGNING_CERT comes from the job-level env, which every step
+          # inherits; reading it here is what keeps this step in step with the
+          # `if:` conditions above rather than re-deriving the same fact.
+          $signed = $env:HAS_SIGNING_CERT -eq 'true'
 
-          # Fail closed on the two things a user actually looks at: an unsigned
-          # installer would show an "unidentified program" warning, and a payload
-          # that forgot the Tor bundle would install an app that cannot connect.
+          if ($signed) {
+            ./Windows/installer/build-installer.ps1 `
+              -Version $env:VERSION -Tag $env:TAG_NAME -SkipPublish `
+              -SignPfx signing.pfx -SignPassword $env:WINDOWS_CERT_PASSWORD
+          } else {
+            ./Windows/installer/build-installer.ps1 `
+              -Version $env:VERSION -Tag $env:TAG_NAME -SkipPublish
+          }
+
           $setup = "dist/release/deltator-$($env:TAG_NAME)-windows-x64/setup.exe"
           if (-not (Test-Path $setup)) { Write-Host "::error::no $setup"; exit 1 }
-          $sig = Get-AuthenticodeSignature -FilePath $setup
-          if ($sig.Status -ne 'Valid') {
-            Write-Host "::error::$setup is not validly signed ($($sig.Status))"
-            exit 1
+
+          if ($signed) {
+            # Fail closed: with a certificate configured, an invalid signature
+            # means the signing itself broke, and shipping it would be worse than
+            # not publishing at all.
+            $sig = Get-AuthenticodeSignature -FilePath $setup
+            if ($sig.Status -ne 'Valid') {
+              Write-Host "::error::$setup is not validly signed ($($sig.Status))"
+              exit 1
+            }
+            Write-Host "$setup signed by $($sig.SignerCertificate.Subject)"
+          } else {
+            # Unsigned by design. Never claim otherwise, and never let a stray
+            # signature pass unnoticed: a partially signed release is a bug.
+            $sig = Get-AuthenticodeSignature -FilePath $setup
+            if ($sig.Status -ne 'NotSigned') {
+              Write-Host "::error::$setup carries a signature ($($sig.Status)) but no certificate secret is configured"
+              exit 1
+            }
+            Write-Host "$setup is unsigned (no certificate configured)"
           }
-          Write-Host "$setup signed by $($sig.SignerCertificate.Subject)"
+
+      - name: Write SHA256SUMS
+        # The substitute for a signature that users can actually check: a digest
+        # per published file. With a certificate this is belt-and-braces; without
+        # one it is the only integrity proof the download carries, and it costs
+        # nothing.
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG_NAME: ${{ steps.tag.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = "dist/release/deltator-$($env:TAG_NAME)-windows-x64"
+          if (-not (Test-Path $root)) {
+            $root = (Get-ChildItem "dist/release" -Directory -Filter "deltator-*-windows-x64" |
+              Select-Object -First 1).FullName
+          }
+          if (-not $root) { Write-Host "::error::no release folder found"; exit 1 }
+
+          $lines = New-Object System.Collections.Generic.List[string]
+          $setup = Join-Path $root 'setup.exe'
+          if (-not (Test-Path $setup)) { Write-Host "::error::no $setup"; exit 1 }
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          $lines.Add("$hash  setup.exe")
+          Write-Host "$hash  $setup"
+
+          # The portable zip as well: it is the other thing users download.
+          $zip = Get-ChildItem "dist/release" -Filter '*.zip' | Select-Object -First 1
+          if ($zip) {
+            $hash = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $lines.Add("$hash  $($zip.Name)")
+            Write-Host "$hash  $($zip.FullName)"
+          }
+          $lines | Set-Content "dist/release/SHA256SUMS.txt" -Encoding ascii
+          Get-Content "dist/release/SHA256SUMS.txt"
 
       - name: Upload the release installer and zip
         uses: actions/upload-artifact@v4
@@ -324,6 +419,7 @@ jobs:
           name: deltator-release-windows
           path: |
             dist/release/*.zip
+            dist/release/SHA256SUMS.txt
             dist/release/deltator-*-windows-x64/setup.exe
           if-no-files-found: error
 
@@ -333,7 +429,9 @@ jobs:
           tag_name: ${{ steps.tag.outputs.tag }}
           # The portable zip, plus the installer on its own for users who already
           # have the payload folder. The full installer folder travels as the zip.
+          # SHA256SUMS.txt lets a user verify the download without a signature.
           files: |
             dist/release/*.zip
+            dist/release/SHA256SUMS.txt
             dist/release/deltator-*-windows-x64/setup.exe
           generate_release_notes: true

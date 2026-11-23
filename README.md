@@ -371,10 +371,39 @@ It publishes the app, stages the payload, checks the layout (the runtime at the 
 and its data under `data/`, the Tor bundle present) and calls ISCC. `-SkipPublish` reuses an
 existing publish output, `-SignPfx <file>` signs `setup.exe` and its uninstaller.
 
-Windows release code signing reads `WINDOWS_CERT_BASE64` plus `WINDOWS_CERT_PASSWORD`; the
-signer certificate's SHA-256 is pinned in `Windows/release-signing-cert.sha256` and the
-release workflow fails closed until it matches. The same certificate signs `setup.exe`.
+### Signing the Windows build
+
+Windows shows an "Unknown Publisher" prompt for any binary it cannot attribute. Clearing that
+needs an **Authenticode** signature from a certificate authority Windows trusts; a self-signed
+certificate does not help (Windows treats it as unknown, and can block installation outright).
+
+The repository currently ships a **release with no signature**, and the workflow is built for
+that on purpose: without the certificate secrets it compiles, packages, publishes, and writes a
+`SHA256SUMS.txt` beside the downloads so users can verify what they got. The moment the secrets
+exist it signs, and fails closed if the signature is missing or does not match the pinned
+certificate.
+
+```powershell
+# What CI does when a certificate is configured:
+./Windows/installer/build-installer.ps1 -SkipPublish -SignPfx signing.pfx -SignPassword $env:WINDOWS_CERT_PASSWORD
+```
+
+Secrets to set for signing: `WINDOWS_CERT_BASE64` (the .pfx, base64) and
+`WINDOWS_CERT_PASSWORD`. The signer certificate's SHA-256 is pinned in
+`Windows/release-signing-cert.sha256`, and the first signing run prints the digest to fill in.
 Never commit the pfx.
+
+**The free option for an open-source project:** [SignPath
+Foundation](https://signpath.org/) issues a real (OV-level) certificate to qualifying OSS
+projects at no cost — Microsoft's [code signing
+options](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options)
+lists it as the route for open source. The certificate is issued in the foundation's name, so
+they are the publisher Windows reports, and the private key stays on their HSM rather than in a
+secret here. Applications are made at [signpath.org/apply](https://signpath.org/apply) with the
+repository and download page; the project needs an OSI-approved licence (this one is MIT),
+active maintenance, and an existing release — all of which apply. The alternative, Azure
+Artifact Signing, is around $10/month and available only to organisations in the USA, Canada,
+the EU and the UK.
 
 ### CI
 
