@@ -274,7 +274,6 @@ public sealed class ChainSheet : Form
         // 1-bit stair steps — a mask has no anti-aliasing — which is the jagged
         // edge this replaced. Only Windows 10, which cannot round a window, falls
         // back to painting and clipping the rounded shape itself.
-        var g = e.Graphics;
         if (CardChrome.UseRegionClip)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
