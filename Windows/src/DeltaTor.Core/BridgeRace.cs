@@ -330,6 +330,45 @@ public static class BridgeRace
         TorSocksBridge.DebugLogging = Config.DebugMode;
         TorSocksBridge.Router = DomainRouter.Disabled;
 
+        // Step 0: the first-run network check, if this install still owes one.
+        // It races the same plan the connect below will, four times, stopping
+        // each round as soon as a bridge has proven itself, so the connect the
+        // user is waiting for starts with a seeded memory instead of an empty
+        // one. Only ever on a fresh install (see FirstRunWarmup.Init), and the
+        // rounds are counted on disk, so a recovery that retries this attempt
+        // does not run them a second time.
+        if (FirstRunWarmup.Pending)
+        {
+            AppLog.I(TAG, "First run: checking the network before the first connect");
+            var ranToEnd = FirstRunWarmup.Run(
+                proxyPort,
+                _currentSession,
+                Config.TransportMode,
+                Config.CustomBridges,
+                Config.AutoTransports,
+                Config.RunMemory,
+                onRoundProgress: (round, total, progress) =>
+                {
+                    AppState.Update(s => s with
+                    {
+                        Transports = progress,
+                        WarmupRound = round,
+                        WarmupTotal = total
+                    });
+                    var maxProg = progress.Count > 0 ? Math.Max(0, progress.Values.Max()) : 0;
+                    var detail = string.Join("  ", progress.Select(kv =>
+                        $"{kv.Key}={(kv.Value < 0 ? "FAIL" : kv.Value + "%")}"));
+                    Notify("DeltaTor",
+                        $"Checking your network ({round}/{total})  \u00b7  {detail}",
+                        progress: true, progressValue: maxProg);
+                });
+            AppState.Update(s => s with { WarmupRound = 0, WarmupTotal = 0 });
+            // A stop took over while the check was running: its teardown owns the
+            // ports now, so the connect must not go on and race a new set of
+            // runners into it. Disconnect has already reported the state.
+            if (!ranToEnd) return null;
+        }
+
         // Step 1: Resolve the bridge lists for the selected mode and start its
         // runner(s). In auto mode vanilla / obfs4 / webtunnel race together, plus
         // a fourth "memory" runner on the bridges that provably worked last time.

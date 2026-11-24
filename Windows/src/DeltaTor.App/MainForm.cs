@@ -991,12 +991,13 @@ public sealed class MainForm : Form
             ? "CONNECTED"
             : UiHelpers.WordFor(
                 FoldedConnecting, s.TorRunning, FoldedConnected, s.Reconnecting, s.Stopping,
-                hasError, s.ExitConfirmed || ChainConnected);
+                hasError, s.ExitConfirmed || ChainConnected, s.WarmupRound, s.WarmupTotal);
         var sub = sysLive
             ? "SYSTEM PROXY ACTIVE"
             : UiHelpers.SublineFor(
                 FoldedConnecting, s.TorRunning, FoldedConnected, s.Reconnecting, s.Stopping,
-                s.Transport, _peak, hasError, s.ExitConfirmed || ChainConnected);
+                s.Transport, _peak, hasError, s.ExitConfirmed || ChainConnected,
+                s.WarmupRound, s.WarmupTotal);
 
         using var wordFont = new Font(DeltaTorTheme.FontFamilyName, 20f, FontStyle.Bold);
         using var subFont = new Font(

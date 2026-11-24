@@ -19,6 +19,7 @@ import io.deltator.tunnel.BridgeMemory
 import io.deltator.tunnel.ConnectCleanup
 import io.deltator.tunnel.ExitLocator
 import io.deltator.tunnel.ExitNodes
+import io.deltator.tunnel.FirstRunWarmup
 import io.deltator.tunnel.HevSocks5Tunnel
 import io.deltator.tunnel.ParallelTorManager
 import io.deltator.tunnel.SstpChainEngine
@@ -453,6 +454,43 @@ class TorVpnService : VpnService() {
 
         TorSocksBridge.debugLogging = Config.debugMode
         TorSocksBridge.domainRouter = io.deltator.tunnel.DomainRouter.DISABLED
+
+        // Step 0: the first-run network check, if this install still owes one. It
+        // races the same plan the connect below will, four times, stopping each
+        // round as soon as a bridge has proven itself, so the connect the user is
+        // waiting for starts with a seeded memory instead of an empty one. Only
+        // ever on a fresh install (see FirstRunWarmup.init), and the rounds are
+        // counted on disk, so a recovery that retries this attempt does not run
+        // them a second time.
+        if (FirstRunWarmup.pending) {
+            Log.i(TAG, "First run: checking the network before the first connect")
+            val ranToEnd = FirstRunWarmup.run(
+                context = applicationContext,
+                basePort = proxyPort,
+                sessionId = currentSession,
+                transportMode = Config.transportMode,
+                customBridges = Config.customBridges,
+                autoTransports = Config.autoTransports,
+                runMemory = Config.runMemory
+            ) { round, total, progress ->
+                AppState.update {
+                    it.copy(transports = progress, warmupRound = round, warmupTotal = total)
+                }
+                val maxProg = (progress.values.maxOrNull() ?: 0).coerceAtLeast(0)
+                val detail = progress.entries.joinToString("  ") { (n, p) ->
+                    "$n=${if (p < 0) "FAIL" else "$p%"}"
+                }
+                updateNotification(
+                    "Checking your network ($round/$total)  \u00b7  $detail",
+                    progress = true, progressValue = maxProg
+                )
+            }
+            AppState.update { it.copy(warmupRound = 0, warmupTotal = 0) }
+            // A stop took over while the check was running: its teardown owns the
+            // ports now, so the connect must not go on and race a new set of
+            // runners into it. Disconnect has already reported the state.
+            if (!ranToEnd) return null
+        }
 
         // Step 1: Resolve the bridge lists for the selected mode and start its
         // runner(s). In auto mode vanilla / obfs4 / webtunnel race together, plus

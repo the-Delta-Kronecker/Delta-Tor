@@ -262,9 +262,26 @@ is all six 72-hour collector lists at once, combined is every cached list except
 bridge a runner provened, including in races it lost, is kept), it is stored per transport
 with a success count, in a bounded pool (300 per transport; runners draw 150 lines,
 memory takes the newest fifty unshuffled, and re-proven bridges move to the front). The
-next connect starts a runner over exactly those bridges. A fresh install is seeded from
-`CombinedMemory.txt`, a shared snapshot of known-good bridges with counts. `RUN MEMORY`
-turns the memory twin off for single-transport connects.
+next connect starts a runner over exactly those bridges. A brand-new install has an empty
+pool; its first connect fills one through the first-run network check (see below).
+`RUN MEMORY` turns the memory twin off for single-transport connects.
+
+### The first-run network check
+
+A brand-new install has an empty memory pool, so its first connect grinds through whatever
+the collector published that day and pays the same timeout again for every bridge that fails
+along the way. So the first connect is preceded, once per install, by a network check: it
+races the normal plan four times in a row and stops each round as soon as a bridge has
+actually proven itself — the bridge-descriptor line in Tor's log, not the bootstrap
+percentage, since stopping on the percentage alone can leave the pool as empty as it started.
+Whatever a round proved is banked by the race's own exit path, so the connect the user is
+then waiting for starts with those bridges in front of the list.
+
+It runs on an install whose first-run notice has not been shown yet and never on an update,
+and the decision is frozen at launch before any UI can set that flag. The rounds are counted
+on disk, so an app closed mid-check resumes on the next launch rather than starting over.
+The screen says `CHECKING NETWORK` with `ROUND n OF 4` while it runs, so it never reads as a
+connect that keeps failing and restarting.
 
 ### The Tor fork
 

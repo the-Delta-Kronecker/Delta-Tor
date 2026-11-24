@@ -177,6 +177,12 @@ internal static class Program
         // on the line right after Config.init.
         Config.Init();
 
+        // Freeze the first-run decision now, before any window exists: the
+        // first-run notice sets the flag this reads the moment the screen is up,
+        // and a fresh install and an updated one have to be told apart before
+        // that happens (see FirstRunWarmup.Init).
+        FirstRunWarmup.Init();
+
         // Repair a machine change a previous run could not undo.
         //
         // Windows does not run ProcessExit on shutdown (it sends

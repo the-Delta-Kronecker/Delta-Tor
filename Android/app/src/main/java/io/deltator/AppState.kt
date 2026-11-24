@@ -112,7 +112,20 @@ object AppState {
          * told the address somewhere. There is no tunnel to imply it, and the
          * notification is the one surface guaranteed to be on screen.
          */
-        val socksEndpoint: String = ""
+        val socksEndpoint: String = "",
+        /**
+         * The first-run network check, while it is running: which round of how
+         * many is in flight. 0 when the check is not the thing on screen.
+         *
+         * A field of its own rather than reusing [transports]: the check races the
+         * same runners a connect does, and the screen has to be able to say why
+         * the app is connecting four times when the user asked for one -- without
+         * it, the first connect of a new install looks like a connect that keeps
+         * failing and starting over.
+         */
+        val warmupRound: Int = 0,
+        /** How many rounds the network check runs; 0 while it is not running. */
+        val warmupTotal: Int = 0
     )
 
     /**

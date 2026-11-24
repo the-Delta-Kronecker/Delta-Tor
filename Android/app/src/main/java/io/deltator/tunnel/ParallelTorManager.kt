@@ -363,11 +363,9 @@ object ParallelTorManager {
         // lists it covers. Merged rather than concatenated: the merge alternates
         // between the sources and drops repeats by fingerprint, so the per-runner
         // line cap in TorRunner takes an even slice of vanilla, obfs4, webtunnel
-        // and snowflake instead of the first hundred vanilla bridges. A new
-        // user's seeded combined list is folded in as a fourth source.
+        // and snowflake instead of the first hundred vanilla bridges.
         val combinedLines = if (mode == TRANSPORT_COMBINED) {
-            val seed = BridgeStore.lines(context, TRANSPORT_COMBINED)?.takeIf { it.isNotBlank() }
-            mergeBridgeLists(COMBINED_SOURCES.mapNotNull { fetched[it] } + listOfNotNull(seed))
+            mergeBridgeLists(COMBINED_SOURCES.mapNotNull { fetched[it] })
         } else {
             null
         }

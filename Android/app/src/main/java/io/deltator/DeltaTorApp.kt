@@ -6,8 +6,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import io.deltator.tunnel.BridgeStore
-import io.deltator.tunnel.CombinedMemorySeed
 import io.deltator.tunnel.ExitNodes
+import io.deltator.tunnel.FirstRunWarmup
 import io.deltator.tunnel.TorrcSettings
 import io.deltator.util.AppLog
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +23,11 @@ class DeltaTorApp : Application() {
         super.onCreate()
         Config.init(this)
         AppLog.enabled = Config.loggingEnabled
+        // Freeze the first-run decision before anything can set the notice flag it
+        // reads: the screen sets that flag moments after launch, and a fresh
+        // install and an updated one have to be told apart before that happens
+        // (see FirstRunWarmup.init).
+        FirstRunWarmup.init()
         // Catch a crash before the process ends so its log can be offered for
         // sending on the next launch (LogReporter).
         LogReporter.init(this)
@@ -38,12 +43,6 @@ class DeltaTorApp : Application() {
         ProxyChainManager.init(this)
         appScope.launch { ProxyChainManager.updateIfNeeded(this@DeltaTorApp) }
         scheduleProxyChainDailyUpdate()
-        // A fresh install only: the first-run flag is still unset here, and
-        // MainActivity sets it as soon as the screen is up, so an upgrading
-        // install -- which set it long ago -- never reaches this branch.
-        if (!Config.firstRunNoticeShown) {
-            appScope.launch { CombinedMemorySeed.seedIfFresh(this@DeltaTorApp) }
-        }
     }
 
     /**
@@ -194,6 +193,28 @@ object Config {
     var firstRunNoticeShown: Boolean
         get() = prefs.getBoolean("first_run_notice_v1", false)
         set(value) = prefs.edit().putBoolean("first_run_notice_v1", value).apply()
+
+    /**
+     * Whether the first-run decision about the network check has been frozen.
+     *
+     * Written once, at application start, before [firstRunNoticeShown] can be set
+     * by the UI. The notice flag alone cannot answer "is this a fresh install":
+     * the screen sets it moments after launch, so an update of an existing
+     * install would look fresh if the check read that flag instead of this one.
+     */
+    var warmupDecided: Boolean
+        get() = prefs.getBoolean("warmup_decided_v1", false)
+        set(value) = prefs.edit().putBoolean("warmup_decided_v1", value).apply()
+
+    /**
+     * How many network-check rounds this install has finished.
+     *
+     * A count rather than a done flag, so a check interrupted by the app being
+     * closed resumes where it stopped instead of starting over or giving up.
+     */
+    var warmupRoundsDone: Int
+        get() = prefs.getInt("warmup_rounds_v1", 0)
+        set(value) = prefs.edit().putInt("warmup_rounds_v1", value).apply()
 
     /** The three languages the notices are written in. */
     const val LANGUAGE_EN = "en"

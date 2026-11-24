@@ -108,6 +108,21 @@ public sealed record VpnState
     /// it, so it is carried explicitly.
     /// </summary>
     public string SocksEndpoint { get; init; } = "";
+
+    /// <summary>
+    /// The first-run network check, while it is running: which round of how many
+    /// is in flight. 0 when the check is not the thing on screen.
+    ///
+    /// A field of its own rather than reusing <see cref="Transports"/>: the check
+    /// races the same runners a connect does, and the screen has to be able to
+    /// say why the app is connecting four times when the user asked for one —
+    /// without it, the first connect of a new install looks like a connect that
+    /// keeps failing and starting over.
+    /// </summary>
+    public int WarmupRound { get; init; }
+
+    /// <summary>How many rounds the network check runs; 0 while it is not running.</summary>
+    public int WarmupTotal { get; init; }
 }
 
 /// <summary>

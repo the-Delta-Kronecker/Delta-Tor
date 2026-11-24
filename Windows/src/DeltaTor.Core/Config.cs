@@ -205,6 +205,28 @@ public static class Config
         set => SetBool("pin_offer_v1", value);
     }
 
+    /// <summary>
+    /// Whether the first-run decision about the network check has been frozen.
+    /// Written once, at launch, before the first-run notice can set the flag the
+    /// decision reads — an install being updated must not look like a fresh one.
+    /// </summary>
+    public static bool WarmupDecided
+    {
+        get => GetBool("warmup_decided_v1", false);
+        set => SetBool("warmup_decided_v1", value);
+    }
+
+    /// <summary>
+    /// How many network-check rounds this install has finished. The count rather
+    /// than a done flag, so a check interrupted by the app being closed resumes
+    /// where it stopped instead of starting over or giving up.
+    /// </summary>
+    public static int WarmupRoundsDone
+    {
+        get => GetInt("warmup_rounds_v1", 0);
+        set => SetInt("warmup_rounds_v1", value);
+    }
+
     /// <summary>The three languages the notices are written in.</summary>
     public const string LanguageEnglish = "en";
     public const string LanguageRussian = "ru";

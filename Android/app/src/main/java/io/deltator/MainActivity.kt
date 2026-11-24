@@ -618,6 +618,8 @@ private fun MainScreen(
                 peak = peakPct(state.connecting, state.torRunning, state.transports),
                 sc = scAnimated,
                 hasError = state.error != null || chain.status == AppState.ChainStatus.FAILED,
+                warmupRound = state.warmupRound,
+                warmupTotal = state.warmupTotal,
                 modifier = Modifier.align(Alignment.Center).offset(y = (-112).dp)
             )
 
@@ -1717,10 +1719,15 @@ private fun wordFor(
     connected: Boolean,
     reconnecting: Boolean,
     stopping: Boolean,
-    hasError: Boolean
+    hasError: Boolean,
+    warmupRound: Int = 0
 ): String = when {
     stopping -> "STOPPING"
     hasError -> "ERROR"
+    // The first-run network check is not a connect: it connects several times on
+    // purpose, and the screen saying CONNECTING through all of them would read as
+    // one connect that keeps failing and starting over.
+    warmupRound > 0 && !connected -> "CHECKING NETWORK"
     connecting -> "CONNECTING"
     reconnecting -> "LINK LOST"
     connected -> "CONNECTED"
@@ -1736,10 +1743,13 @@ private fun sublineFor(
     stopping: Boolean,
     transport: String,
     peak: Int,
-    hasError: Boolean
+    hasError: Boolean,
+    warmupRound: Int = 0,
+    warmupTotal: Int = 0
 ): String = when {
     stopping -> ""
     hasError -> "BOOTSTRAP FAILED"
+    warmupRound > 0 && !connected -> "ROUND $warmupRound OF $warmupTotal \u00b7 $peak%"
     connecting -> "TUNNEL BOOTSTRAPPING \u00b7 $peak%"
     reconnecting -> "RESTORING THE TUNNEL"
     connected -> "${transport.uppercase()} \u00b7 GATEWAY ACTIVE"
@@ -1932,10 +1942,15 @@ private fun StateBlock(
     peak: Int,
     sc: Color,
     hasError: Boolean,
+    warmupRound: Int = 0,
+    warmupTotal: Int = 0,
     modifier: Modifier = Modifier
 ) {
-    val word = wordFor(connecting, torRunning, connected, reconnecting, stopping, hasError)
-    val sub = sublineFor(connecting, torRunning, connected, reconnecting, stopping, transport, peak, hasError)
+    val word = wordFor(connecting, torRunning, connected, reconnecting, stopping, hasError, warmupRound)
+    val sub = sublineFor(
+        connecting, torRunning, connected, reconnecting, stopping, transport, peak, hasError,
+        warmupRound, warmupTotal
+    )
     val subColor by animateColorAsState(
         when {
             stopping || reconnecting -> DeltaTor.AmberLight
