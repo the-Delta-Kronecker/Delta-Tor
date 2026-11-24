@@ -88,12 +88,6 @@ jobs:
           }
           ./Windows/installer/build-installer.ps1 -SkipPublish
 
-          # The sources of the commit that was built, so the artifacts and the
-          # app cannot disagree about what "this build" was.
-          git archive --format=zip --output="dist/src.zip" HEAD
-          Expand-Archive "dist/src.zip" -DestinationPath "dist/stage/deltator-sources"
-          Remove-Item "dist/src.zip"
-
           # Managed PDBs: a stack trace from a crash is unreadable without them.
           # (Se7enTun ships its own pdb in its release zip.)
           $sym = "dist/stage/deltator-native-symbols"
@@ -101,6 +95,11 @@ jobs:
           Get-ChildItem -Recurse "Windows/src" -Filter *.pdb -ErrorAction SilentlyContinue |
             ForEach-Object { Copy-Item $_.FullName $sym }
 
+      # No sources artifact: it was a `git archive` of the built commit, which is
+      # the repo itself and recoverable from the SHA in the run's name. At ~33 MB
+      # per push it was the second-largest thing the account stored, for a copy of
+      # data GitHub already keeps. The account's Actions storage is 0.5 GB, so
+      # every per-push megabyte is a real budget.
       - name: Upload the installer and portable app
         uses: actions/upload-artifact@v4
         with:
@@ -111,13 +110,10 @@ jobs:
           # same ~90 MB twice.
           path: dist/release/deltator-*-windows-x64
           if-no-files-found: error
-
-      - name: Upload the sources
-        uses: actions/upload-artifact@v4
-        with:
-          name: deltator-sources
-          path: dist/stage/deltator-sources
-          if-no-files-found: error
+          # Short by design: a debug build is for the run that made it, and old
+          # ones expiring on their own is what keeps the storage allowance from
+          # filling up again.
+          retention-days: 2
 
       - name: Upload the native debug symbols
         uses: actions/upload-artifact@v4
@@ -125,3 +121,4 @@ jobs:
           name: deltator-native-symbols
           path: dist/stage/deltator-native-symbols
           if-no-files-found: error
+          retention-days: 2

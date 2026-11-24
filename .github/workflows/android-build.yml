@@ -44,7 +44,7 @@ jobs:
       - name: Build debug APK
         run: ./Android/gradlew -p Android assembleDebug --no-daemon
 
-      - name: Package the three artifacts
+      - name: Package the artifacts
         run: |
           set -euo pipefail
           rm -rf dist
@@ -65,11 +65,7 @@ jobs:
           find Android/app/build/outputs/apk -name '*.apk' -exec cp {} dist/stage/apk/ \;
           pack dist/stage/apk "$PWD/dist/deltator-debug-apk.zip"
 
-          # 2. The sources, from the commit that was built, so the zip and the
-          #    APK cannot disagree about what "this build" was.
-          git archive --format=zip --output=dist/deltator-sources.zip HEAD
-
-          # 3. Unstripped native libraries. Tor, lyrebird and hev-socks5-tunnel
+          # 2. Unstripped native libraries. Tor, lyrebird and hev-socks5-tunnel
           #    are C, and a stack trace from a crash is unreadable without these.
           for dir in \
             Android/app/build/intermediates/merged_native_libs \
@@ -84,19 +80,21 @@ jobs:
 
           ls -la dist/*.zip
 
+      # No sources artifact: it was a `git archive` of the built commit, which is
+      # the repo itself and recoverable from the SHA in the run's name. At ~33 MB
+      # per push it was the second-largest thing the account stored, for a copy of
+      # data GitHub already keeps. The account's Actions storage is 0.5 GB, so
+      # every per-push megabyte is a real budget.
       - name: Upload the debug APK
         uses: actions/upload-artifact@v4
         with:
           name: deltator-debug-apk
           path: dist/deltator-debug-apk.zip
           if-no-files-found: error
-
-      - name: Upload the sources
-        uses: actions/upload-artifact@v4
-        with:
-          name: deltator-sources
-          path: dist/deltator-sources.zip
-          if-no-files-found: error
+          # Short by design: a debug build is for the run that made it, and old
+          # ones expiring on their own is what keeps the storage allowance from
+          # filling up again.
+          retention-days: 2
 
       - name: Upload the native debug symbols
         uses: actions/upload-artifact@v4
@@ -104,3 +102,4 @@ jobs:
           name: deltator-native-symbols
           path: dist/deltator-native-symbols.zip
           if-no-files-found: error
+          retention-days: 2

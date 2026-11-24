@@ -359,6 +359,11 @@ jobs:
           name: deltator-release-apks
           path: dist/*.apk
           if-no-files-found: error
+          # The APKs are attached to the GitHub release below, which is where
+          # they are meant to live; this copy only has to outlive the run. The
+          # account's Actions storage is 0.5 GB and the release assets do not
+          # count against it, so nothing is lost by letting this expire.
+          retention-days: 2
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
