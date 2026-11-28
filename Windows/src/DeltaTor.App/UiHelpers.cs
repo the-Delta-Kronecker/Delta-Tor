@@ -90,16 +90,10 @@ public static class UiHelpers
         bool reconnecting,
         bool stopping,
         bool hasError,
-        bool exitConfirmed = true,
-        int warmupRound = 0,
-        int warmupTotal = 0)
+        bool exitConfirmed = true)
     {
         if (stopping) return "STOPPING";
         if (hasError) return "ERROR";
-        // The first-run network check is not a connect: it connects several times
-        // on purpose, and the screen saying CONNECTING through all of them would
-        // read as one connect that keeps failing and starting over.
-        if (warmupRound > 0 && !connected) return "CHECKING NETWORK";
         if (connecting) return "CONNECTING";
         if (reconnecting) return "LINK LOST";
         // The tunnel is up but the exit test has not answered yet: this is
@@ -118,14 +112,10 @@ public static class UiHelpers
         string transport,
         int peak,
         bool hasError,
-        bool exitConfirmed = true,
-        int warmupRound = 0,
-        int warmupTotal = 0)
+        bool exitConfirmed = true)
     {
         if (stopping) return "";
         if (hasError) return "BOOTSTRAP FAILED";
-        if (warmupRound > 0 && !connected)
-            return $"ROUND {warmupRound} OF {warmupTotal} \u00b7 {peak}%";
         if (connecting) return $"TUNNEL BOOTSTRAPPING \u00b7 {peak}%";
         if (reconnecting) return "RESTORING THE TUNNEL";
         if (connected)

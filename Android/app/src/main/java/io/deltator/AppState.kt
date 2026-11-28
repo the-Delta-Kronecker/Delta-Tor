@@ -125,7 +125,17 @@ object AppState {
          */
         val warmupRound: Int = 0,
         /** How many rounds the network check runs; 0 while it is not running. */
-        val warmupTotal: Int = 0
+        val warmupTotal: Int = 0,
+        /**
+         * True while the first-run network check is running.
+         *
+         * The check is its own task, not a connect: it races the plan four times to
+         * seed the memory and then stops, leaving the app idle so the user starts
+         * the connection themselves. The UI watches this to show and hide its
+         * screen, and connect() refuses to start while it is set, so a connect
+         * cannot race the check for the same ports.
+         */
+        val warmupRunning: Boolean = false
     )
 
     /**

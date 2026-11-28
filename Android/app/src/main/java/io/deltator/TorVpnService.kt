@@ -28,6 +28,7 @@ import io.deltator.tunnel.TorRunner
 import io.deltator.tunnel.TorSocksBridge
 import io.deltator.tunnel.TorrcSettings
 import io.deltator.util.AppLog as Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,6 +64,10 @@ class TorVpnService : VpnService() {
         const val ACTION_STOP_VPN = "io.deltator.STOP_VPN"
         const val ACTION_CHAIN_CONNECT = "io.deltator.CHAIN_CONNECT"
         const val ACTION_CHAIN_DISCONNECT = "io.deltator.CHAIN_DISCONNECT"
+        /** The first-run network check: seeds the memory, never connects. */
+        const val ACTION_WARMUP = "io.deltator.WARMUP"
+        /** Abandon the first-run check where it is. */
+        const val ACTION_WARMUP_CANCEL = "io.deltator.WARMUP_CANCEL"
         internal const val EXTRA_CHAIN_HOST = "io.deltator.extra.chain_host"
         internal const val EXTRA_CHAIN_PORT = "io.deltator.extra.chain_port"
         const val CHANNEL_VPN_STATUS = "vpn_status"
@@ -204,6 +209,8 @@ class TorVpnService : VpnService() {
 
     private var statsJob: Job? = null
     private var linkWatchJob: Job? = null
+    /** The first-run network check, so it can be abandoned from the screen. */
+    private var warmupJob: Job? = null
     private var exitLocatorJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -331,8 +338,84 @@ class TorVpnService : VpnService() {
                 chainConnect(host, port)
             }
             ACTION_CHAIN_DISCONNECT -> chainDisconnect()
+            ACTION_WARMUP -> warmup()
+            ACTION_WARMUP_CANCEL -> cancelWarmup()
         }
         return START_STICKY
+    }
+
+    /**
+     * Run the first-run network check, and nothing else.
+     *
+     * Deliberately not part of connect(): this is a one-off seeding pass that races
+     * the plan four times, banks whatever each round proved, and stops. It never
+     * brings the tunnel up. When it finishes the app is idle and the user starts
+     * their first real connection themselves, which is what the screen explains
+     * while it runs.
+     */
+    private fun warmup() {
+        val s = AppState.state.value
+        if (!FirstRunWarmup.pending) return
+        if (s.stopping || s.warmupRunning) return
+        if (AppState.vpnStarted) {
+            Log.i(TAG, "network check skipped: a connection already owns the runners")
+            return
+        }
+
+        warmupJob?.cancel()
+        AppState.update {
+            it.copy(
+                warmupRunning = true,
+                warmupRound = 0,
+                warmupTotal = FirstRunWarmup.ROUNDS,
+                transports = emptyMap(),
+                error = null
+            )
+        }
+        warmupJob = serviceScope.launch {
+            try {
+                FirstRunWarmup.run(
+                    context = applicationContext,
+                    basePort = Config.proxyPort,
+                    sessionId = Log.beginSession("warmup"),
+                    transportMode = Config.transportMode,
+                    customBridges = Config.customBridges,
+                    autoTransports = Config.autoTransports,
+                    runMemory = Config.runMemory
+                ) { round, total, progress ->
+                    AppState.update {
+                        it.copy(transports = progress, warmupRound = round, warmupTotal = total)
+                    }
+                }
+            } catch (e: CancellationException) {
+                Log.i(TAG, "network check cancelled")
+            } catch (e: Exception) {
+                // The check exists to make the first connect faster; it must never
+                // be the reason the app looks broken.
+                Log.w(TAG, "network check ended early: ${e.message}")
+            } finally {
+                // Whatever happened, the runners are down and the app is idle: the
+                // screen closes on this flag, and the user presses Connect.
+                withContext(Dispatchers.IO) {
+                    try { ParallelTorManager.stopAllAndWait(Config.proxyPort) } catch (_: Exception) {}
+                }
+                AppState.update {
+                    it.copy(
+                        warmupRunning = false,
+                        warmupRound = 0,
+                        warmupTotal = 0,
+                        transports = emptyMap()
+                    )
+                }
+                Log.i(TAG, "network check finished; the app is idle and ready to connect")
+            }
+        }
+    }
+
+    /** Stop the check where it is; whatever rounds ran have still banked what they proved. */
+    private fun cancelWarmup() {
+        warmupJob?.cancel()
+        warmupJob = null
     }
 
     override fun onDestroy() {
@@ -358,6 +441,13 @@ class TorVpnService : VpnService() {
     private fun connect() {
         if (AppState.state.value.stopping) {
             Log.i(TAG, "Ignoring connect: a stop is still tearing the cores down")
+            return
+        }
+        if (AppState.state.value.warmupRunning) {
+            // The check owns the runner ports; a connect started into it would race
+            // them and lose. The screen keeps Connect disabled while it runs, so
+            // this is the backstop rather than the expected path.
+            Log.i(TAG, "Ignoring connect: the first-run network check is still running")
             return
         }
         if (AppState.vpnStarted) {
@@ -454,43 +544,6 @@ class TorVpnService : VpnService() {
 
         TorSocksBridge.debugLogging = Config.debugMode
         TorSocksBridge.domainRouter = io.deltator.tunnel.DomainRouter.DISABLED
-
-        // Step 0: the first-run network check, if this install still owes one. It
-        // races the same plan the connect below will, four times, stopping each
-        // round as soon as a bridge has proven itself, so the connect the user is
-        // waiting for starts with a seeded memory instead of an empty one. Only
-        // ever on a fresh install (see FirstRunWarmup.init), and the rounds are
-        // counted on disk, so a recovery that retries this attempt does not run
-        // them a second time.
-        if (FirstRunWarmup.pending) {
-            Log.i(TAG, "First run: checking the network before the first connect")
-            val ranToEnd = FirstRunWarmup.run(
-                context = applicationContext,
-                basePort = proxyPort,
-                sessionId = currentSession,
-                transportMode = Config.transportMode,
-                customBridges = Config.customBridges,
-                autoTransports = Config.autoTransports,
-                runMemory = Config.runMemory
-            ) { round, total, progress ->
-                AppState.update {
-                    it.copy(transports = progress, warmupRound = round, warmupTotal = total)
-                }
-                val maxProg = (progress.values.maxOrNull() ?: 0).coerceAtLeast(0)
-                val detail = progress.entries.joinToString("  ") { (n, p) ->
-                    "$n=${if (p < 0) "FAIL" else "$p%"}"
-                }
-                updateNotification(
-                    "Checking your network ($round/$total)  \u00b7  $detail",
-                    progress = true, progressValue = maxProg
-                )
-            }
-            AppState.update { it.copy(warmupRound = 0, warmupTotal = 0) }
-            // A stop took over while the check was running: its teardown owns the
-            // ports now, so the connect must not go on and race a new set of
-            // runners into it. Disconnect has already reported the state.
-            if (!ranToEnd) return null
-        }
 
         // Step 1: Resolve the bridge lists for the selected mode and start its
         // runner(s). In auto mode vanilla / obfs4 / webtunnel race together, plus

@@ -30,34 +30,39 @@ public static class FirstRunWarmup
     public const int Rounds = 4;
 
     /// <summary>
-    /// Where a round stops once a bridge has proven itself. Tor crosses it in a
-    /// few seconds on a workable bridge, so no round sits for long.
+    /// Where a round stops: as soon as the race reaches this percentage, the round
+    /// is over and the next one starts. This is the stop the user asked for.
     ///
-    /// The percentage alone does not end a round: the proof that seeds the memory
-    /// is the bridge-descriptor log line, and Tor logs that while it is loading
-    /// relay descriptors, which is later than this. Stopping here regardless would
-    /// often bank nothing at all and make every round pure waste.
+    /// A round waits a few more seconds after reaching it
+    /// (<see cref="ProofGraceMs"/>) before actually cutting the runners. That grace
+    /// is not a second target: it is the time Tor takes, having just reached 25%,
+    /// to log the bridge-descriptor line that banks the bridges into the memory.
+    /// Cutting at exactly 25% with no grace is what would make the whole check
+    /// pointless — the round would prove nothing and the pool would stay empty.
     /// </summary>
     public const int StopPercent = 25;
 
     /// <summary>
-    /// The backstop for a round that is moving but has not proved anything yet.
-    /// Tor's "Loading relay descriptors" phase, where the descriptor line lands,
-    /// runs from about 40% to about 95%, so cutting a moving round any earlier
-    /// than this would routinely kill it just before the line that makes it
-    /// worthwhile. <see cref="RoundTimeoutMs"/> is the real bound; this only
-    /// catches a round that has climbed past the point where the line could
-    /// still be coming.
+    /// How long a round keeps running after it first reaches
+    /// <see cref="StopPercent"/>, to let the descriptor line land. Ends early the
+    /// moment the proof arrives, so this is an upper bound, not a wait.
     /// </summary>
-    private const int HardStopPercent = 80;
+    private const long ProofGraceMs = 4_000L;
 
     /// <summary>
-    /// The other end of the same idea, for a plan that reports no percentage at
-    /// all. Long enough for a slow-but-real bridge to get to
-    /// <see cref="StopPercent"/>, short enough that four rounds cannot add up to
-    /// a connect the user would call hung.
+    /// The backstop for a round that never reaches the stop percentage at all. Tor's
+    /// "Loading relay descriptors" phase runs from about 40% to about 95%, but a
+    /// plan that is stuck below 25% for this long is not going to get there, and
+    /// four such rounds would add up to a wait the user would call hung.
     /// </summary>
     private const long RoundTimeoutMs = 60_000L;
+
+    /// <summary>
+    /// The other backstop: a round that is climbing but has not proved anything and
+    /// has gone well past the stop point is cut here rather than left to run to
+    /// 100%, which is not what this check is for.
+    /// </summary>
+    private const int HardStopPercent = 80;
 
     /// <summary>
     /// Unwinds a round from inside the race's progress callback -- the only
@@ -66,8 +71,25 @@ public static class FirstRunWarmup
     /// </summary>
     private sealed class WarmupStop : Exception { }
 
+    /// <summary>
+    /// Thrown when the user skips the check: unwinds the running round through its
+    /// own finally, so the cores come down and the ports are released, and is
+    /// reported as a skip rather than a failure by whoever started the check.
+    /// </summary>
+    public sealed class Cancelled : Exception { }
+
     /// <summary>Rounds finished so far, as <see cref="Init"/> froze them.</summary>
     public static int RoundsDone => Config.WarmupRoundsDone;
+
+    /// <summary>
+    /// Set when the user skips the check. Read between polls so a round that is
+    /// running ends at the next tick through its own finally, rather than being cut
+    /// with the cores still up.
+    /// </summary>
+    private static volatile bool _cancelled;
+
+    /// <summary>Ask a running check to stop. Safe to call when none is running.</summary>
+    public static void Cancel() => _cancelled = true;
 
     /// <summary>True while the check still owes the install a round.</summary>
     public static bool Pending => RoundsDone < Rounds;
@@ -115,6 +137,9 @@ public static class FirstRunWarmup
         bool runMemory,
         Action<int, int, IReadOnlyDictionary<string, int>> onRoundProgress)
     {
+        // A skip from a previous run must not cut this one before it starts.
+        _cancelled = false;
+
         while (Pending)
         {
             // Nothing may be started while a teardown owns the ports, and a
@@ -124,6 +149,7 @@ public static class FirstRunWarmup
             var round = RoundsDone + 1;
             var high = 0;
             var proved = false;
+            var reachedStopAt = 0L;   // tick when this round first hit StopPercent
             var startedAt = Environment.TickCount64;
             try
             {
@@ -140,19 +166,30 @@ public static class FirstRunWarmup
                             kv => kv.Key,
                             kv => kv.Value.Failed != null ? -1 : kv.Value.Progress(),
                             StringComparer.Ordinal);
-                        // The descriptor line is the proof, the percentage is
-                        // not: stopping on the percentage alone can leave the
-                        // memory exactly as empty as it was, which would make
-                        // every round here pure waste.
+                        // The proof that seeds the memory is the bridge-descriptor
+                        // line, not the percentage.
                         if (!proved && snapshot.Values.Any(r => r.HealthyBridges().Count > 0))
                             proved = true;
                         var live = progress.Values.Where(v => v >= 0).DefaultIfEmpty(0).Max();
                         if (live > high) high = live;
                         onRoundProgress(round, Rounds, progress);
 
-                        var forced = high >= HardStopPercent ||
-                            Environment.TickCount64 - startedAt >= RoundTimeoutMs;
-                        if ((high >= StopPercent && proved) || forced)
+                        // The user skipped between polls: unwind this round now,
+                        // through its own finally, instead of starting another.
+                        if (_cancelled) throw new Cancelled();
+
+                        var now = Environment.TickCount64;
+                        if (reachedStopAt == 0 && high >= StopPercent) reachedStopAt = now;
+
+                        // The round is done when it has reached the stop percentage
+                        // AND the descriptor line has had its grace to arrive, or
+                        // when it has proved a bridge and is at the percentage, or
+                        // when either backstop fires.
+                        var pastGrace = reachedStopAt != 0 && now - reachedStopAt >= ProofGraceMs;
+                        var atStop = high >= StopPercent;
+                        var done = (atStop && proved) || (pastGrace && atStop);
+                        var forced = high >= HardStopPercent || now - startedAt >= RoundTimeoutMs;
+                        if (done || forced)
                         {
                             ParallelTorManager.StopAll();
                             throw new WarmupStop();
@@ -166,6 +203,15 @@ public static class FirstRunWarmup
             {
                 AppLog.I(TAG,
                     $"round {round}/{Rounds} stopped at {high}% (bridge proven: {proved})");
+            }
+            catch (Cancelled)
+            {
+                // The user skipped. The round's own finally below is about to run and
+                // bring the cores down; this is rethrown so the caller reports a
+                // skip rather than a finished check, and so the round is not counted
+                // as done (it is not owed a re-run, but it must not look complete).
+                AppLog.I(TAG, "network check skipped during round " + round);
+                throw;
             }
             catch (Exception e)
             {

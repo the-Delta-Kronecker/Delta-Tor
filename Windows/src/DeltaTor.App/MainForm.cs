@@ -164,11 +164,51 @@ public sealed class MainForm : Form
         if (LogReporter.ConsumePendingCrash() is { } crash) _pendingReport = crash;
         RefreshFromState();
 
+        // The first-run network check, in its own window. Queued after the notices
+        // so it never stacks on one, and only on the install that still owes rounds
+        // (see FirstRunWarmup.Init: an update never does). It seeds the bridge
+        // memory and then stops; it does not connect.
+        BeginInvoke(WarmupIfDue);
+
         // Last of the first-run asks, and only after the notices above are done
         // with, so it never stacks on top of one. There is no installer-side way
         // to pin the app (see TaskbarPin), so the app asks - once, and only when
         // Windows says pinning is allowed at all.
         BeginInvoke(PinOfferIfDue);
+    }
+
+    /// <summary>
+    /// Run the first-run network check in its own dialog, once this install is due
+    /// one.
+    ///
+    /// The check is started first and the dialog opened on it, rather than the
+    /// dialog deciding when to begin: the dialog is a view of the check, so it must
+    /// never be the thing that starts it or the two can disagree about whether it is
+    /// running.
+    /// </summary>
+    private void WarmupIfDue()
+    {
+        if (!FirstRunWarmup.Pending) return;
+        // Something already owns the runners: a connect in flight, a stop tearing
+        // down, or another modal. The check is not urgent - it is only here to make
+        // the first connect faster - so it simply does not run this time.
+        if (_noticeOpen || _modalChildOpen) return;
+        if (AppState.State.WarmupRunning || AppState.VpnStarted) return;
+
+        _modalChildOpen = true;
+        try
+        {
+            _ = BridgeRace.RunFirstRunWarmupAsync();
+            using var dialog = new WarmupDialog();
+            dialog.ShowDialog(this);
+        }
+        finally
+        {
+            _modalChildOpen = false;
+        }
+        // The dialog closed with the check finished (or skipped): refresh so the
+        // screen shows the idle state the user connects from.
+        RefreshFromState();
     }
 
     /// <summary>
@@ -991,13 +1031,12 @@ public sealed class MainForm : Form
             ? "CONNECTED"
             : UiHelpers.WordFor(
                 FoldedConnecting, s.TorRunning, FoldedConnected, s.Reconnecting, s.Stopping,
-                hasError, s.ExitConfirmed || ChainConnected, s.WarmupRound, s.WarmupTotal);
+                hasError, s.ExitConfirmed || ChainConnected);
         var sub = sysLive
             ? "SYSTEM PROXY ACTIVE"
             : UiHelpers.SublineFor(
                 FoldedConnecting, s.TorRunning, FoldedConnected, s.Reconnecting, s.Stopping,
-                s.Transport, _peak, hasError, s.ExitConfirmed || ChainConnected,
-                s.WarmupRound, s.WarmupTotal);
+                s.Transport, _peak, hasError, s.ExitConfirmed || ChainConnected);
 
         using var wordFont = new Font(DeltaTorTheme.FontFamilyName, 20f, FontStyle.Bold);
         using var subFont = new Font(

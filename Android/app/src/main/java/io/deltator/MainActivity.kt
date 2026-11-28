@@ -65,6 +65,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -130,6 +131,7 @@ import io.deltator.tunnel.BridgeExport
 import io.deltator.tunnel.BridgeStore
 import androidx.core.graphics.drawable.toBitmap
 import io.deltator.tunnel.InstalledApps
+import io.deltator.tunnel.FirstRunWarmup
 import io.deltator.tunnel.ParallelTorManager
 import io.deltator.tunnel.ExitCapacityIndex
 import io.deltator.tunnel.ExitNodes
@@ -171,6 +173,11 @@ class MainActivity : ComponentActivity() {
         // was dying, so its persisted log is turned into a report now, when
         // there is a screen to show it on.
         LogReporter.postPendingCrash(this)
+        // The first-run network check: it seeds the bridge memory and stops, so the
+        // user's first real connection is faster. Started here rather than from the
+        // screen so it is not tied to a recomposition, and only when the install
+        // still owes rounds - an update never does (see FirstRunWarmup.init).
+        if (FirstRunWarmup.pending) startWarmup()
         setContent {
             DeltaTorTheme {
                 // Read once per composition: picking a language flips this and
@@ -186,6 +193,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 DeltaTorScreen(
+                    onWarmupSkip = { sendAction(TorVpnService.ACTION_WARMUP_CANCEL) },
                     onPrimary = {
                         val s = AppState.state.value
                         // A chain in flight owns the ring: pressing it ends the
@@ -328,6 +336,19 @@ class MainActivity : ComponentActivity() {
         ContextCompat.startForegroundService(this, intent)
     }
 
+    /**
+     * Start the first-run network check.
+     *
+     * It needs the foreground service like any other engine work, but it is not a
+     * connect: the service races the plan four times, seeds the memory and stops.
+     */
+    private fun startWarmup() {
+        val intent = Intent(this, TorVpnService::class.java).apply {
+            action = TorVpnService.ACTION_WARMUP
+        }
+        ContextCompat.startForegroundService(this, intent)
+    }
+
     private fun sendAction(action: String) {
         val intent = Intent(this, TorVpnService::class.java).apply { this.action = action }
         ContextCompat.startForegroundService(this, intent)
@@ -379,7 +400,8 @@ fun DeltaTorScreen(
     onStopVpn: () -> Unit,
     onDisconnect: () -> Unit,
     onChainPick: (host: String, port: Int) -> Unit,
-    onUpdateBridges: () -> Unit
+    onUpdateBridges: () -> Unit,
+    onWarmupSkip: () -> Unit
 ) {
     var screen by remember { mutableStateOf(Screen.Main) }
 
@@ -398,15 +420,16 @@ fun DeltaTorScreen(
 
     Crossfade(targetState = screen, label = "screen") { s ->
         when (s) {
-            Screen.Main -> MainScreen(
-                onPrimary = onPrimary,
-                onStopVpn = onStopVpn,
-                onDisconnect = onDisconnect,
-                onChainPick = onChainPick,
-                onUpdateBridges = onUpdateBridges,
-                onOpenLog = goLog,
-                onOpenSplitTunnel = goSplit
-            )
+                    Screen.Main -> MainScreen(
+                        onPrimary = onPrimary,
+                        onStopVpn = onStopVpn,
+                        onDisconnect = onDisconnect,
+                        onChainPick = onChainPick,
+                        onUpdateBridges = onUpdateBridges,
+                        onOpenLog = goLog,
+                        onOpenSplitTunnel = goSplit,
+                        onWarmupSkip = onWarmupSkip
+                    )
             Screen.Log -> LogScreen(onBack = goMain)
             Screen.SplitTunnel -> SplitTunnelScreen(onBack = goMain)
         }
@@ -438,7 +461,8 @@ private fun MainScreen(
     onChainPick: (host: String, port: Int) -> Unit,
     onUpdateBridges: () -> Unit,
     onOpenLog: () -> Unit,
-    onOpenSplitTunnel: () -> Unit
+    onOpenSplitTunnel: () -> Unit,
+    onWarmupSkip: () -> Unit
 ) {
     val state by AppState.state.collectAsStateWithLifecycle()
     val release by AppState.releaseState.collectAsStateWithLifecycle()
@@ -618,8 +642,6 @@ private fun MainScreen(
                 peak = peakPct(state.connecting, state.torRunning, state.transports),
                 sc = scAnimated,
                 hasError = state.error != null || chain.status == AppState.ChainStatus.FAILED,
-                warmupRound = state.warmupRound,
-                warmupTotal = state.warmupTotal,
                 modifier = Modifier.align(Alignment.Center).offset(y = (-112).dp)
             )
 
@@ -653,6 +675,131 @@ private fun MainScreen(
                 onDisconnect = onDisconnect,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
+
+            // The first-run network check, as its own screen over everything else.
+            //
+            // It covers the main screen rather than drawing on the ring: the check
+            // connects four times on purpose, and showing that where a connect
+            // normally lives made it read as one connection that kept failing and
+            // restarting. Covering it also removes the chance of tapping Connect
+            // mid-check, which the service would refuse anyway.
+            if (state.warmupRunning) {
+                WarmupScreen(
+                    round = state.warmupRound,
+                    total = state.warmupTotal,
+                    transports = state.transports,
+                    onSkip = onWarmupSkip
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The first-run network check, in its own full-screen layer.
+ *
+ * Says what is happening, shows which attempt it is on with each transport's own
+ * percentage, and gets out of the way when it finishes: the layer disappears on
+ * warmupRunning going false, the app is idle, and the user starts their own first
+ * connection. Nothing is connected on their behalf.
+ */
+@Composable
+private fun WarmupScreen(
+    round: Int,
+    total: Int,
+    transports: Map<String, Int>,
+    onSkip: () -> Unit
+) {
+    val shown = (transports.values.maxOrNull() ?: 0).coerceIn(0, 100)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DeltaTor.Bg.copy(alpha = 0.98f))
+            .windowInsetsPadding(WindowInsets.systemBars)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                "CHECKING YOUR NETWORK",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    letterSpacing = 1.5.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = DeltaTor.AccentLight,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "DeltaTor is testing which connections work on your network, so later " +
+                    "connects are faster.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = DeltaTor.Text,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "This runs $total short attempts and stops after a few seconds each. " +
+                    "It will not connect you \u2014 you start the first connection " +
+                    "yourself when this finishes.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DeltaTor.Muted,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(Modifier.height(26.dp))
+            Text(
+                if (round > 0) "Attempt $round of $total" else "Starting\u2026",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = DeltaTor.Text
+            )
+            Spacer(Modifier.height(8.dp))
+
+            // One row per transport, so four runners at once read as four attempts
+            // rather than one percentage that keeps jumping.
+            transports.entries.take(4).forEach { (name, pct) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(name, style = MaterialTheme.typography.bodySmall, color = DeltaTor.Muted)
+                    Text(
+                        if (pct < 0) "failed" else "$pct%",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = when {
+                            pct < 0 -> DeltaTor.Red
+                            pct > 0 -> DeltaTor.Text
+                            else -> DeltaTor.Muted
+                        }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+            LinearProgressIndicator(
+                progress = { shown / 100f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp)),
+                color = DeltaTor.Accent,
+                trackColor = DeltaTor.SurfaceAlt
+            )
+
+            Spacer(Modifier.height(26.dp))
+            TextButton(onClick = onSkip) {
+                Text(
+                    "SKIP",
+                    style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp),
+                    color = DeltaTor.Muted
+                )
+            }
         }
     }
 }
@@ -1719,15 +1866,10 @@ private fun wordFor(
     connected: Boolean,
     reconnecting: Boolean,
     stopping: Boolean,
-    hasError: Boolean,
-    warmupRound: Int = 0
+    hasError: Boolean
 ): String = when {
     stopping -> "STOPPING"
     hasError -> "ERROR"
-    // The first-run network check is not a connect: it connects several times on
-    // purpose, and the screen saying CONNECTING through all of them would read as
-    // one connect that keeps failing and starting over.
-    warmupRound > 0 && !connected -> "CHECKING NETWORK"
     connecting -> "CONNECTING"
     reconnecting -> "LINK LOST"
     connected -> "CONNECTED"
@@ -1743,13 +1885,10 @@ private fun sublineFor(
     stopping: Boolean,
     transport: String,
     peak: Int,
-    hasError: Boolean,
-    warmupRound: Int = 0,
-    warmupTotal: Int = 0
+    hasError: Boolean
 ): String = when {
     stopping -> ""
     hasError -> "BOOTSTRAP FAILED"
-    warmupRound > 0 && !connected -> "ROUND $warmupRound OF $warmupTotal \u00b7 $peak%"
     connecting -> "TUNNEL BOOTSTRAPPING \u00b7 $peak%"
     reconnecting -> "RESTORING THE TUNNEL"
     connected -> "${transport.uppercase()} \u00b7 GATEWAY ACTIVE"
@@ -1942,14 +2081,11 @@ private fun StateBlock(
     peak: Int,
     sc: Color,
     hasError: Boolean,
-    warmupRound: Int = 0,
-    warmupTotal: Int = 0,
     modifier: Modifier = Modifier
 ) {
-    val word = wordFor(connecting, torRunning, connected, reconnecting, stopping, hasError, warmupRound)
+    val word = wordFor(connecting, torRunning, connected, reconnecting, stopping, hasError)
     val sub = sublineFor(
-        connecting, torRunning, connected, reconnecting, stopping, transport, peak, hasError,
-        warmupRound, warmupTotal
+        connecting, torRunning, connected, reconnecting, stopping, transport, peak, hasError
     )
     val subColor by animateColorAsState(
         when {

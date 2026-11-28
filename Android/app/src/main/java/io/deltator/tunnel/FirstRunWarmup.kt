@@ -31,32 +31,31 @@ object FirstRunWarmup {
     const val ROUNDS = 4
 
     /**
-     * Where a round stops once a bridge has proven itself. Tor crosses it in a
-     * few seconds on a workable bridge, so no round sits for long.
-     *
-     * The percentage alone does not end a round: the proof that seeds the memory
-     * is the bridge-descriptor log line, and Tor logs that while it is loading
-     * relay descriptors, which is later than this. Stopping here regardless would
-     * often bank nothing at all and make every round pure waste.
+     * Where a round stops: as soon as the race reaches this percentage, the round
+     * is over and the next one starts. This is the stop that was asked for.
      */
     private const val STOP_PERCENT = 25
 
     /**
-     * The backstop for a round that is moving but has not proved anything yet.
-     * Tor's "Loading relay descriptors" phase, where the descriptor line lands,
-     * runs from about 40% to about 95%, so cutting a moving round any earlier
-     * than this would routinely kill it just before the line that makes it
-     * worthwhile. [ROUND_TIMEOUT_MS] is the real bound; this only catches a round
-     * that has climbed past the point where the line could still be coming.
+     * How long a round keeps running after it first reaches [STOP_PERCENT], so the
+     * bridge-descriptor line has time to land and the round actually banks
+     * something. Ends the moment the proof arrives, so this is an upper bound.
      */
-    private const val HARD_STOP_PERCENT = 80
+    private const val PROOF_GRACE_MS = 4_000L
 
     /**
-     * The other end of the same idea, for a plan that reports no percentage at
-     * all. Long enough for a slow-but-real bridge to get to [STOP_PERCENT], short
-     * enough that four rounds cannot add up to a connect the user would call hung.
+     * The backstop for a round that never reaches the stop percentage at all: a
+     * plan stuck below 25% for this long is not going to get there, and four such
+     * rounds would add up to a wait the user would call hung.
      */
     private const val ROUND_TIMEOUT_MS = 60_000L
+
+    /**
+     * The other backstop: a round that is climbing but has not proved anything and
+     * has gone well past the stop point is cut here rather than left to run to
+     * 100%, which is not what this check is for.
+     */
+    private const val HARD_STOP_PERCENT = 80
 
     /**
      * Unwinds a round from inside the race's progress callback -- the only place
@@ -127,6 +126,7 @@ object FirstRunWarmup {
             val round = roundsDone + 1
             var high = 0
             var proved = false
+            var reachedStopAt = 0L
             val startedAt = System.currentTimeMillis()
             try {
                 ParallelTorManager.race(
@@ -152,9 +152,19 @@ object FirstRunWarmup {
                     if (live > high) high = live
                     onRoundProgress(round, ROUNDS, progress)
 
+                    val now = System.currentTimeMillis()
+                    if (reachedStopAt == 0L && high >= STOP_PERCENT) reachedStopAt = now
+
+                    // The round is done when it has reached the stop percentage AND
+                    // the descriptor line has had its grace to arrive, or the moment
+                    // it has proved a bridge at the percentage, or when either
+                    // backstop fires.
+                    val pastGrace = reachedStopAt != 0L && now - reachedStopAt >= PROOF_GRACE_MS
+                    val atStop = high >= STOP_PERCENT
+                    val done = (atStop && proved) || (pastGrace && atStop)
                     val forced = high >= HARD_STOP_PERCENT ||
-                        System.currentTimeMillis() - startedAt >= ROUND_TIMEOUT_MS
-                    if ((high >= STOP_PERCENT && proved) || forced) {
+                        now - startedAt >= ROUND_TIMEOUT_MS
+                    if (done || forced) {
                         // Tear the runners down here rather than waiting for the
                         // race to notice: stopAll bumps the generation, so the
                         // loop unwinds on its next checkGeneration instead of
@@ -168,6 +178,12 @@ object FirstRunWarmup {
                 Log.i(TAG, "round $round/$ROUNDS bootstrapped fully")
             } catch (_: WarmupStop) {
                 Log.i(TAG, "round $round/$ROUNDS stopped at $high% (bridge proven: $proved)")
+            } catch (e: CancellationException) {
+                // Skip: the user abandoned the check. Rethrow so the caller's
+                // finally still runs and the state is cleared - swallowing it here
+                // would leave warmupRunning true and the screen stuck open.
+                Log.i(TAG, "network check cancelled during round $round")
+                throw e
             } catch (e: Exception) {
                 // A stop tears the cores down underneath this: the round learned
                 // nothing and must not be counted, or the check would consider

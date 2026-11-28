@@ -237,12 +237,127 @@ public static class BridgeRace
 
     // --- Commands (Android onStartCommand actions) --------------------------
 
+    /// <summary>
+    /// Cancels a running first-run network check.
+    ///
+    /// Sets the stop flag the check polls between rounds, then tears the runners
+    /// down so the cores do not outlive the request. Rounds that already ran have
+    /// still banked whatever they proved, so skipping costs only the rounds it
+    /// skipped.
+    /// </summary>
+    public static void CancelFirstRunWarmup()
+    {
+        if (!AppState.State.WarmupRunning) return;
+        AppLog.I(TAG, "first-run network check cancelled by the user");
+        // Sets the flag the check polls between polls; the running round then
+        // unwinds through its own finally, which is what brings the cores down. Do
+        // not stop the runners from here - that would cut a round mid-flight and
+        // skip the accounting the round's finally does.
+        FirstRunWarmup.Cancel();
+    }
+
+    /// <summary>
+    /// Run the first-run network check, and nothing else.
+    ///
+    /// Deliberately not part of <see cref="Connect"/>: this is a one-off seeding
+    /// pass that races the plan four times, banks whatever each round proved, and
+    /// stops. It never brings a tunnel up. When it finishes the app is idle and the
+    /// user starts their first real connection themselves, from the screen, which
+    /// is what the warm-up dialog explains while it runs.
+    ///
+    /// Safe to call when nothing is owed: it returns immediately and reports
+    /// finished, so the caller can always just call it on startup.
+    /// </summary>
+    public static async Task RunFirstRunWarmupAsync()
+    {
+        if (!FirstRunWarmup.Pending) return;
+        if (AppState.State.Stopping || AppState.State.WarmupRunning) return;
+        if (AppState.VpnStarted)
+        {
+            // A connect is already in flight or up; seeding the memory is what
+            // that connect does anyway, with the bridges it is proving right now.
+            AppLog.I(TAG, "network check skipped: a connection already owns the runners");
+            return;
+        }
+
+        var proxyPort = Config.ProxyPort;
+        AppState.Update(s => s with
+        {
+            WarmupRunning = true,
+            WarmupRound = 0,
+            WarmupTotal = FirstRunWarmup.Rounds,
+            Transports = new Dictionary<string, int>(StringComparer.Ordinal),
+            Error = null
+        });
+        Notify("DeltaTor", "Checking your network\u2026", progress: true, progressValue: 0);
+
+        try
+        {
+            await Task.Run(() => FirstRunWarmup.Run(
+                proxyPort,
+                _currentSession,
+                Config.TransportMode,
+                Config.CustomBridges,
+                Config.AutoTransports,
+                Config.RunMemory,
+                onRoundProgress: (round, total, progress) =>
+                {
+                    AppState.Update(s => s with
+                    {
+                        Transports = progress,
+                        WarmupRound = round,
+                        WarmupTotal = total
+                    });
+                    var maxProg = progress.Count > 0 ? Math.Max(0, progress.Values.Max()) : 0;
+                    var detail = string.Join("  ", progress.Select(kv =>
+                        $"{kv.Key}={(kv.Value < 0 ? "FAIL" : kv.Value + "%")}"));
+                    Notify("DeltaTor",
+                        $"Checking your network ({round}/{total})  \u00b7  {detail}",
+                        progress: true, progressValue: maxProg);
+                }));
+        }
+        catch (FirstRunWarmup.Cancelled)
+        {
+            AppLog.I(TAG, "network check skipped by the user");
+        }
+        catch (Exception e)
+        {
+            // The check exists to make the first connect faster; it must never be
+            // the reason the app looks broken. Rounds that failed were already
+            // logged one by one.
+            AppLog.W(TAG, $"network check ended early: {e.Message}");
+        }
+        finally
+        {
+            // Whatever happened, the runners are down and the app is idle: the
+            // dialog closes on this flag, and the user presses Connect themselves.
+            try { ParallelTorManager.StopAllAndWait(Config.ProxyPort); } catch { /* already down */ }
+            AppState.Update(s => s with
+            {
+                WarmupRunning = false,
+                WarmupRound = 0,
+                WarmupTotal = 0,
+                Transports = new Dictionary<string, int>(StringComparer.Ordinal)
+            });
+            NotifyRemove();
+            AppLog.I(TAG, "network check finished; the app is idle and ready to connect");
+        }
+    }
+
     /// <summary>Connect, and retry in auto if the user's own choice turns out to be blocked.</summary>
     public static void Connect()
     {
         if (AppState.State.Stopping)
         {
             AppLog.I(TAG, "Ignoring connect: a stop is still tearing the cores down");
+            return;
+        }
+        if (AppState.State.WarmupRunning)
+        {
+            // The check owns the runner ports. Starting a connect into it would
+            // race the same ports and lose; the screen keeps Connect disabled while
+            // it runs, so this is the backstop rather than the expected path.
+            AppLog.I(TAG, "Ignoring connect: the first-run network check is still running");
             return;
         }
         if (AppState.VpnStarted)
@@ -329,45 +444,6 @@ public static class BridgeRace
 
         TorSocksBridge.DebugLogging = Config.DebugMode;
         TorSocksBridge.Router = DomainRouter.Disabled;
-
-        // Step 0: the first-run network check, if this install still owes one.
-        // It races the same plan the connect below will, four times, stopping
-        // each round as soon as a bridge has proven itself, so the connect the
-        // user is waiting for starts with a seeded memory instead of an empty
-        // one. Only ever on a fresh install (see FirstRunWarmup.Init), and the
-        // rounds are counted on disk, so a recovery that retries this attempt
-        // does not run them a second time.
-        if (FirstRunWarmup.Pending)
-        {
-            AppLog.I(TAG, "First run: checking the network before the first connect");
-            var ranToEnd = FirstRunWarmup.Run(
-                proxyPort,
-                _currentSession,
-                Config.TransportMode,
-                Config.CustomBridges,
-                Config.AutoTransports,
-                Config.RunMemory,
-                onRoundProgress: (round, total, progress) =>
-                {
-                    AppState.Update(s => s with
-                    {
-                        Transports = progress,
-                        WarmupRound = round,
-                        WarmupTotal = total
-                    });
-                    var maxProg = progress.Count > 0 ? Math.Max(0, progress.Values.Max()) : 0;
-                    var detail = string.Join("  ", progress.Select(kv =>
-                        $"{kv.Key}={(kv.Value < 0 ? "FAIL" : kv.Value + "%")}"));
-                    Notify("DeltaTor",
-                        $"Checking your network ({round}/{total})  \u00b7  {detail}",
-                        progress: true, progressValue: maxProg);
-                });
-            AppState.Update(s => s with { WarmupRound = 0, WarmupTotal = 0 });
-            // A stop took over while the check was running: its teardown owns the
-            // ports now, so the connect must not go on and race a new set of
-            // runners into it. Disconnect has already reported the state.
-            if (!ranToEnd) return null;
-        }
 
         // Step 1: Resolve the bridge lists for the selected mode and start its
         // runner(s). In auto mode vanilla / obfs4 / webtunnel race together, plus
