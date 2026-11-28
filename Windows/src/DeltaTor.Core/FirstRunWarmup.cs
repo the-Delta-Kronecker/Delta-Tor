@@ -31,16 +31,17 @@ public static class FirstRunWarmup
 
     /// <summary>
     /// Where a round stops: as soon as the race reaches this percentage, the round
-    /// is over and the next one starts. This is the stop the user asked for.
+    /// is over and the next one starts.
     ///
     /// A round waits a few more seconds after reaching it
     /// (<see cref="ProofGraceMs"/>) before actually cutting the runners. That grace
-    /// is not a second target: it is the time Tor takes, having just reached 25%,
-    /// to log the bridge-descriptor line that banks the bridges into the memory.
-    /// Cutting at exactly 25% with no grace is what would make the whole check
-    /// pointless — the round would prove nothing and the pool would stay empty.
+    /// is not a second target: it is the time Tor takes, having just reached the
+    /// stop point, to log the bridge-descriptor line that banks the bridges into the
+    /// memory. Cutting at exactly the percentage with no grace is what would make
+    /// the whole check pointless - the round would prove nothing and the pool would
+    /// stay empty.
     /// </summary>
-    public const int StopPercent = 25;
+    public const int StopPercent = 30;
 
     /// <summary>
     /// How long a round keeps running after it first reaches
@@ -50,9 +51,8 @@ public static class FirstRunWarmup
     private const long ProofGraceMs = 4_000L;
 
     /// <summary>
-    /// The backstop for a round that never reaches the stop percentage at all. Tor's
-    /// "Loading relay descriptors" phase runs from about 40% to about 95%, but a
-    /// plan that is stuck below 25% for this long is not going to get there, and
+    /// The backstop for a round that never reaches the stop percentage at all. A
+    /// plan that is stuck below it for this long is not going to get there, and
     /// four such rounds would add up to a wait the user would call hung.
     /// </summary>
     private const long RoundTimeoutMs = 60_000L;

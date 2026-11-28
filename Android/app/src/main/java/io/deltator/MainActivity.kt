@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -65,7 +66,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -173,11 +175,6 @@ class MainActivity : ComponentActivity() {
         // was dying, so its persisted log is turned into a report now, when
         // there is a screen to show it on.
         LogReporter.postPendingCrash(this)
-        // The first-run network check: it seeds the bridge memory and stops, so the
-        // user's first real connection is faster. Started here rather than from the
-        // screen so it is not tied to a recomposition, and only when the install
-        // still owes rounds - an update never does (see FirstRunWarmup.init).
-        if (FirstRunWarmup.pending) startWarmup()
         setContent {
             DeltaTorTheme {
                 // Read once per composition: picking a language flips this and
@@ -193,6 +190,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 DeltaTorScreen(
+                    onWarmupStart = { startWarmup() },
                     onWarmupSkip = { sendAction(TorVpnService.ACTION_WARMUP_CANCEL) },
                     onPrimary = {
                         val s = AppState.state.value
@@ -239,55 +237,15 @@ class MainActivity : ComponentActivity() {
     /**
      * Show the onboarding notice that is due after the language is known.
      *
-     * Only the first-run explainer exists now, so this is simply its gate: an
-     * install that already saw it (or updated past it) starts without a dialog.
+     * The first-run "be patient, the first connects are the slow ones" explainer is
+     * gone: the first-run network check says the same thing on its own screen, at
+     * the moment it is actually happening, rather than as a dialog the user has to
+     * read before anything else appears.
      */
     private fun showStartupNotices() {
-        if (!Config.firstRunNoticeShown) {
-            maybeShowFirstRunNotice()
-        }
+        // Nothing to show on a fresh install now; the Tun-mode tip follows the
+        // first-run notice and there is no first-run notice left to lead it.
     }
-
-    /**
-     * Tell a first-time user why the first few connects are the slow ones, once.
-     *
-     * The flag is written before the notice is posted rather than when it is
-     * dismissed, so a rotation or a process death mid-dialog cannot turn it into a
-     * dialog that reappears every launch until the user happens to survive one
-     * long enough to close it.
-     */
-    private fun maybeShowFirstRunNotice() {
-        if (Config.firstRunNoticeShown) return
-        Config.firstRunNoticeShown = true
-        // No title. The heading lines that used to sit above this body said the
-        // same thing once per language, and the block below already carries the
-        // instruction in the language picked at startup.
-        AppState.postNoticeBlocks(
-            AppState.NoticeKind.FirstRun,
-            "",
-            firstRunNoticeBlocks()
-        )
-    }
-
-    private fun firstRunNoticeBlocks(): List<AppState.NoticeBlock> = Config.localizedNoticeBlocks(
-        english = AppState.NoticeBlock(
-            text = "After every successful connection, DeltaTor remembers the connection " +
-                "paths it used on your network, and after about 2 to 3 connections the time " +
-                "a connect takes comes down.",
-            lead = "Please be patient on your first connection"
-        ),
-        russian = AppState.NoticeBlock(
-            text = "После каждого успешного подключения DeltaTor запоминает пути подключения, " +
-                "которые он использовал в вашей сети, и после примерно 2-3 подключений время, " +
-                "необходимое для подключения, сокращается.",
-            lead = "Пожалуйста, будьте терпеливы при первом подключении"
-        ),
-        persian = AppState.NoticeBlock(
-            text = "دلتاتور پس از هر اتصال موفق مسیر های اتصال روی شبکه اینترنت شما را به خاطر می سپارد و پس از حدود 2 یا 3 اتصال، زمان لازم برای اتصال کاهش می یابد.",
-            rtl = true,
-            lead = "لطفاً در اولین اتصال صبور باشید"
-        )
-    )
 
     private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -401,6 +359,7 @@ fun DeltaTorScreen(
     onDisconnect: () -> Unit,
     onChainPick: (host: String, port: Int) -> Unit,
     onUpdateBridges: () -> Unit,
+    onWarmupStart: () -> Unit,
     onWarmupSkip: () -> Unit
 ) {
     var screen by remember { mutableStateOf(Screen.Main) }
@@ -428,6 +387,7 @@ fun DeltaTorScreen(
                         onUpdateBridges = onUpdateBridges,
                         onOpenLog = goLog,
                         onOpenSplitTunnel = goSplit,
+                        onWarmupStart = onWarmupStart,
                         onWarmupSkip = onWarmupSkip
                     )
             Screen.Log -> LogScreen(onBack = goMain)
@@ -462,6 +422,7 @@ private fun MainScreen(
     onUpdateBridges: () -> Unit,
     onOpenLog: () -> Unit,
     onOpenSplitTunnel: () -> Unit,
+    onWarmupStart: () -> Unit,
     onWarmupSkip: () -> Unit
 ) {
     val state by AppState.state.collectAsStateWithLifecycle()
@@ -486,6 +447,22 @@ private fun MainScreen(
             updateDialogShown = true
             showUpdateDialog = true
         }
+    }
+
+    // The first-run check is offered once, from the moment the screen appears, and
+    // stays offered until the user starts it or skips it. It is not tied to
+    // warmupRunning: the whole point of the check is that it waits for START, so the
+    // screen has to be visible while nothing is running yet.
+    var warmupOffered by remember { mutableStateOf(FirstRunWarmup.pending) }
+    // Skip dismisses the offer too, so it does not reappear on the next
+    // recomposition or the next launch of this screen.
+    val startWarmup: () -> Unit = {
+        warmupOffered = true
+        onWarmupStart()
+    }
+    val dismissWarmup: () -> Unit = {
+        warmupOffered = false
+        onWarmupSkip()
     }
 
     val connecting = state.connecting || chain.status == AppState.ChainStatus.CONNECTING
@@ -683,12 +660,19 @@ private fun MainScreen(
             // normally lives made it read as one connection that kept failing and
             // restarting. Covering it also removes the chance of tapping Connect
             // mid-check, which the service would refuse anyway.
-            if (state.warmupRunning) {
+            //
+            // Shown from the moment the check is offered (warmupOffered) so its
+            // START button is reachable; the check itself does not run until that
+            // button is pressed.
+            if (warmupOffered) {
                 WarmupScreen(
+                    running = state.warmupRunning,
                     round = state.warmupRound,
-                    total = state.warmupTotal,
+                    total = if (state.warmupTotal > 0) state.warmupTotal
+                        else FirstRunWarmup.ROUNDS,
                     transports = state.transports,
-                    onSkip = onWarmupSkip
+                    onStart = startWarmup,
+                    onSkip = dismissWarmup
                 )
             }
         }
@@ -705,12 +689,13 @@ private fun MainScreen(
  */
 @Composable
 private fun WarmupScreen(
+    running: Boolean,
     round: Int,
     total: Int,
     transports: Map<String, Int>,
+    onStart: () -> Unit,
     onSkip: () -> Unit
 ) {
-    val shown = (transports.values.maxOrNull() ?: 0).coerceIn(0, 100)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -725,7 +710,7 @@ private fun WarmupScreen(
             verticalArrangement = Arrangement.Center
         ) {
             Text(
-                "CHECKING YOUR NETWORK",
+                if (running) "CHECKING YOUR NETWORK" else "FIRST-RUN NETWORK CHECK",
                 style = MaterialTheme.typography.labelSmall.copy(
                     letterSpacing = 1.5.sp,
                     fontWeight = FontWeight.Bold
@@ -735,21 +720,60 @@ private fun WarmupScreen(
             )
             Spacer(Modifier.height(14.dp))
             Text(
-                "DeltaTor is testing which connections work on your network, so later " +
-                    "connects are faster.",
+                if (running) {
+                    "Testing which connections work on your network."
+                } else {
+                    "DeltaTor can test which connections work on your network before " +
+                        "your first real connect."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = DeltaTor.Text,
                 textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "This runs $total short attempts and stops after a few seconds each. " +
-                    "It will not connect you \u2014 you start the first connection " +
-                    "yourself when this finishes.",
+                if (running) {
+                    "Each attempt stops at $WARMUP_FULL_PERCENT% \u2014 that is enough to " +
+                        "prove a path works."
+                } else {
+                    "It makes $total short attempts, a few seconds each, then stops. " +
+                        "It will not connect you."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = DeltaTor.Muted,
                 textAlign = TextAlign.Center
             )
+
+            // Idle: one button, and nothing runs until it is pressed. Starting four
+            // connects on the user's behalf the moment the app opens is not a thing
+            // to do unasked.
+            if (!running) {
+                Spacer(Modifier.height(28.dp))
+                Button(
+                    onClick = onStart,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DeltaTor.Accent,
+                        contentColor = DeltaTor.OnSecondary
+                    )
+                ) {
+                    Text(
+                        "START",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            letterSpacing = 1.4.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                TextButton(onClick = onSkip) {
+                    Text(
+                        "SKIP",
+                        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp),
+                        color = DeltaTor.Muted
+                    )
+                }
+                return@Column
+            }
 
             Spacer(Modifier.height(26.dp))
             Text(
@@ -757,42 +781,17 @@ private fun WarmupScreen(
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = DeltaTor.Text
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
 
-            // One row per transport, so four runners at once read as four attempts
-            // rather than one percentage that keeps jumping.
+            // One row per transport, each with its own bar. The bar is scaled to
+            // WARMUP_FULL_PERCENT, not 100: these attempts are cut at that point by
+            // design, so a bar drawn against 100 would stop a third of the way and
+            // stay there on every successful attempt, which reads as a failure.
             transports.entries.take(4).forEach { (name, pct) ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 3.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(name, style = MaterialTheme.typography.bodySmall, color = DeltaTor.Muted)
-                    Text(
-                        if (pct < 0) "failed" else "$pct%",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = when {
-                            pct < 0 -> DeltaTor.Red
-                            pct > 0 -> DeltaTor.Text
-                            else -> DeltaTor.Muted
-                        }
-                    )
-                }
+                WarmupTransportRow(name, pct)
             }
 
-            Spacer(Modifier.height(20.dp))
-            LinearProgressIndicator(
-                progress = { shown / 100f },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp)),
-                color = DeltaTor.Accent,
-                trackColor = DeltaTor.SurfaceAlt
-            )
-
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(24.dp))
             TextButton(onClick = onSkip) {
                 Text(
                     "SKIP",
@@ -801,6 +800,56 @@ private fun WarmupScreen(
                 )
             }
         }
+    }
+}
+
+/** The percentage a warm-up bar is filled at: the attempt's own finish line. */
+private const val WARMUP_FULL_PERCENT = 30
+
+@Composable
+private fun WarmupTransportRow(name: String, pct: Int) {
+    val frac = if (pct < 0) 0f else (pct.toFloat() / WARMUP_FULL_PERCENT).coerceIn(0f, 1f)
+    val done = frac >= 1f
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            name,
+            modifier = Modifier.width(88.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = DeltaTor.Text
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(DeltaTor.SurfaceAlt)
+        ) {
+            if (frac > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(frac)
+                        .background(if (done) DeltaTor.Green else DeltaTor.Accent)
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            if (pct < 0) "failed" else "$pct%",
+            modifier = Modifier.width(48.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = when {
+                pct < 0 -> DeltaTor.Red
+                done -> DeltaTor.GreenLight
+                else -> DeltaTor.Muted
+            },
+            textAlign = TextAlign.End
+        )
     }
 }
 

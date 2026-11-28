@@ -8,37 +8,55 @@ namespace DeltaTor.App;
 ///
 /// Deliberately not drawn on the main screen's ring. The check connects four times
 /// in a row on purpose, so showing it where a connect normally lives made it look
-/// like one connection that kept failing and restarting — the ring said
-/// CONNECTING, then went back to 0%, four times. As its own dialog it can say what
-/// is actually happening, show the round it is on, and get out of the way when it
-/// is done.
+/// like one connection that kept failing and restarting - the ring said
+/// CONNECTING, then went back to 0%, four times.
+///
+/// It opens idle and waits: nothing is started until the user presses START. Then
+/// it shows one bar per transport, each filling against
+/// <see cref="FirstRunWarmup.StopPercent"/> rather than 100% - a bar that filled to
+/// 30% and stopped there would look broken, and 30% is the finish line for these
+/// attempts, not a threshold to cross.
 ///
 /// It closes itself when the check finishes, leaving the app idle: the user then
 /// starts their own first connection. Nobody is connected on their behalf.
 /// </summary>
 public sealed class WarmupDialog : CardForm
 {
+    private readonly GradientPill _start;
     private readonly GradientPill _skip;
 
     private const int DialogWidth = 440;
-    private const int BarHeight = 8;
+    private const int BarHeight = 6;
+    private const int RowHeight = 30;
+    private const int MaxRows = 4;
 
+    /// <summary>The percentage a bar is drawn against: reaching it fills the bar.</summary>
+    private static readonly int FullAt = FirstRunWarmup.StopPercent;
+
+    private bool _started;
     private int _round;
     private int _total = FirstRunWarmup.Rounds;
     private int _percent;
     private readonly List<(string Name, int Percent)> _transports = new();
 
-    private const int LineGap = 6;
-    private const int RowHeight = 22;
-
     private int _textTop;
     private int _rowsTop;
-    private int _barTop;
     private int _buttonsTop;
 
     public WarmupDialog()
     {
         Text = "DeltaTor";
+
+        _start = new GradientPill
+        {
+            Filled = true,
+            Radius = 13,
+            Label = "START",
+            ShowBorder = false
+        };
+        Controls.Add(_start);
+        _start.Clicked += (_, _) => Begin();
+
         _skip = new GradientPill
         {
             Filled = false,
@@ -49,15 +67,31 @@ public sealed class WarmupDialog : CardForm
         Controls.Add(_skip);
         // Skipping stops the check, not just this window: closing the view while the
         // runners kept racing would leave four Tor cores up with nothing on screen
-        // explaining them, and the app would look busy for no visible reason.
+        // explaining them. Rounds already run keep whatever they banked.
         _skip.Clicked += (_, _) =>
         {
             BridgeRace.CancelFirstRunWarmup();
             Close();
         };
 
+        // Idle until the user asks for it.
+        _start.Visible = true;
+        _skip.Visible = false;
+
         AppState.Changed += OnStateChanged;
         Rebuild();
+    }
+
+    /// <summary>Start the check and switch the window into its running shape.</summary>
+    private void Begin()
+    {
+        if (_started) return;
+        _started = true;
+        _start.Visible = false;
+        _skip.Visible = true;
+        _ = BridgeRace.RunFirstRunWarmupAsync();
+        Layout();
+        Invalidate();
     }
 
     private void OnStateChanged()
@@ -70,10 +104,10 @@ public sealed class WarmupDialog : CardForm
                 if (IsDisposed) return;
                 ReadState();
                 Invalidate();
-                // The check is over: the dialog has nothing left to report, and the
+                // The check is over: the window has nothing left to report, and the
                 // app is idle so the user can connect. Close rather than sit there
-                // showing a finished progress bar.
-                if (!AppState.State.WarmupRunning) Close();
+                // showing a finished bar.
+                if (_started && !AppState.State.WarmupRunning) Close();
             });
         }
         catch (ObjectDisposedException) { }
@@ -98,6 +132,7 @@ public sealed class WarmupDialog : CardForm
     {
         base.OnLoad(e);
         ReadState();
+        Layout();
         if (Owner is { } owner)
         {
             Location = new Point(
@@ -109,19 +144,52 @@ public sealed class WarmupDialog : CardForm
 
     private void Rebuild()
     {
-        var w = DialogWidth;
-        _textTop = Pad + 34;
-        _rowsTop = _textTop + 84;
-        _barTop = _rowsTop + RowHeight * 4 + 14;
-        _buttonsTop = _barTop + BarHeight + 24;
-        PlaceFull(_skip, _buttonsTop, w);
-        FinishLayout(w, _buttonsTop + ButtonHeight);
+        Layout();
     }
+
+    /// <summary>Where the text ends, so the rows and the buttons can follow it.</summary>
+    private void MeasureText(int width)
+    {
+        using var body = new Font(
+            DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Regular);
+        var innerW = width - Pad * 2;
+        _textTop = Pad + 40;
+        var h = 0f;
+        foreach (var line in BodyLines())
+            h += Measure(line, body, innerW).Height + 4f;
+        _rowsTop = _textTop + (int)h + 18;
+        _buttonsTop = _rowsTop + RowHeight * (_started ? MaxRows : 0) + 26;
+    }
+
+    private void Layout()
+    {
+        MeasureText(DialogWidth);
+        PlaceFull(_start, _buttonsTop, DialogWidth);
+        PlaceFull(_skip, _buttonsTop, DialogWidth);
+        FinishLayout(DialogWidth, _buttonsTop + ButtonHeight);
+    }
+
+    /// <summary>
+    /// What the window says, once. Short lines rather than one paragraph: this is
+    /// the first thing a new user reads, and a wall of text reads as a warning.
+    /// </summary>
+    private string[] BodyLines() => _started
+        ? new[]
+        {
+            "Testing which connections work on your network.",
+            $"Each attempt stops at {FullAt}% - that is enough to prove a path works."
+        }
+        : new[]
+        {
+            "DeltaTor can test which connections work on your network before your",
+            "first real connect.",
+            $"It makes {_total} short attempts, a few seconds each, then stops. It will",
+            "not connect you."
+        };
 
     protected override void PaintCard(Graphics g)
     {
-        var w = Width;
-        var innerW = w - Pad * 2;
+        var innerW = Width - Pad * 2;
 
         // Icon box, same shape as the notice dialogs so the family reads as one.
         var box = new RectangleF(Pad, Pad, IconBox, IconBox);
@@ -136,75 +204,90 @@ public sealed class WarmupDialog : CardForm
             DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold))
         using (var brush = new SolidBrush(DeltaTorTheme.AccentLight))
         {
-            DrawUtil.DrawSpaced(g, "CHECKING YOUR NETWORK", titleFont, brush,
-                box.Right + 12f, box.Y + 9f, innerW - IconBox - 12f, 1.5f);
+            DrawUtil.DrawSpaced(g, _started ? "CHECKING YOUR NETWORK" : "FIRST-RUN NETWORK CHECK",
+                titleFont, brush, box.Right + 12f, box.Y + 9f, innerW - IconBox - 12f, 1.5f);
         }
 
-        // What this is and why it costs four connects. Two short paragraphs rather
-        // than one: the first says what happens, the second says what it is for.
         using (var body = new Font(
             DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Regular))
-        using (var brush = new SolidBrush(DeltaTorTheme.Text))
-        using (var muted = new SolidBrush(DeltaTorTheme.Muted))
         {
             var lift = (float)_textTop;
-            var lead = "DeltaTor is testing which connections work on your network, " +
-                       "so later connects are faster.";
-            var leadSize = Measure(lead, body, innerW);
-            Draw(g, lead, body,
-                new Rectangle(Pad, (int)lift, innerW, (int)MathF.Ceiling(leadSize.Height)),
-                DeltaTorTheme.Text);
-            lift += leadSize.Height + LineGap;
-
-            var note = $"This runs {_total} short attempts and stops after a few seconds each. " +
-                       "It will not connect you \u2014 you start the first connection yourself " +
-                       "when this closes.";
-            var noteSize = Measure(note, body, innerW);
-            Draw(g, note, body,
-                new Rectangle(Pad, (int)lift, innerW, (int)MathF.Ceiling(noteSize.Height)),
-                DeltaTorTheme.Muted);
-        }
-
-        // The round counter, then one row per transport with its own percentage.
-        using (var rowFont = new Font(
-            DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold))
-        using (var small = new Font(
-            DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Regular))
-        {
-            var y = _rowsTop - RowHeight;
-            var label = _round > 0
-                ? $"Attempt {_round} of {_total}"
-                : "Starting\u2026";
-            Draw(g, label, rowFont, new Rectangle(Pad, y, innerW, RowHeight), DeltaTorTheme.Text);
-
-            var ry = _rowsTop + 6;
-            foreach (var (name, pct) in _transports.Take(4))
+            foreach (var line in BodyLines())
             {
-                var text = name;
-                var value = pct < 0 ? "failed" : pct + "%";
-                var colour = pct < 0 ? DeltaTorTheme.Red
-                    : pct > 0 ? DeltaTorTheme.Text : DeltaTorTheme.Muted;
-                Draw(g, text, small, new Rectangle(Pad, ry, innerW / 2, RowHeight), DeltaTorTheme.Muted);
-                Draw(g, value, small, new Rectangle(Pad + innerW / 2, ry, innerW / 2, RowHeight), colour);
-                ry += RowHeight;
+                var size = Measure(line, body, innerW);
+                Draw(g, line, body,
+                    new Rectangle(Pad, (int)lift, innerW, (int)MathF.Ceiling(size.Height)),
+                    DeltaTorTheme.Muted);
+                lift += size.Height + 4f;
             }
         }
 
-        // A plain bar, not the ring: this is a background task, and a ring here
-        // would invite the same "why is it connecting" reading the dialog exists to
-        // avoid.
-        var track = new RectangleF(Pad, _barTop, innerW, BarHeight);
+        if (!_started) return;
+
+        // Attempt counter, then one bar per transport.
+        using (var rowFont = new Font(
+            DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold))
+        using (var small = new Font(
+            DeltaTorTheme.FontFamilyName, DeltaTorTheme.SmallPt, FontStyle.Regular))
+        {
+            var y = _rowsTop - RowHeight + 6;
+            var label = _round > 0 ? $"Attempt {_round} of {_total}" : "Starting\u2026";
+            Draw(g, label, rowFont, new Rectangle(Pad, y, innerW, RowHeight), DeltaTorTheme.Text);
+
+            var ry = _rowsTop + 4;
+            var rows = _transports.Count > 0
+                ? _transports.Take(MaxRows).ToList()
+                : new List<(string, int)>();
+            foreach (var (name, pct) in rows)
+            {
+                DrawTransportRow(g, name, pct, ry, innerW, small);
+                ry += RowHeight;
+            }
+        }
+    }
+
+    /// <summary>
+    /// One transport: its name, a bar, and the raw percentage beside it.
+    ///
+    /// The bar is drawn against <see cref="FullAt"/>, not 100: these attempts are
+    /// cut at that point by design, so a bar scaled to 100 would stop a third of the
+    /// way and stay there for every successful run, which reads as a failure.
+    /// </summary>
+    private void DrawTransportRow(
+        Graphics g, string name, int pct, int y, int innerW, Font font)
+    {
+        const int valueW = 54;
+        var barX = Pad + 96;
+        var barW = innerW - 96 - valueW;
+        var barY = y + (RowHeight - BarHeight) / 2 - 2;
+
+        Draw(g, name, font, new Rectangle(Pad, y + 2, 92, RowHeight), DeltaTorTheme.Text);
+
+        var track = new RectangleF(barX, barY, barW, BarHeight);
         using (var path = DrawUtil.RoundedRect(track, BarHeight / 2f))
         using (var fill = new SolidBrush(DeltaTorTheme.SurfaceAlt))
             g.FillPath(fill, path);
 
-        var shown = Math.Clamp(_percent, 0, 100);
-        if (shown > 0)
+        if (pct >= 0)
         {
-            var done = new RectangleF(Pad, _barTop, Math.Max(BarHeight, innerW * shown / 100f), BarHeight);
-            using var path = DrawUtil.RoundedRect(done, BarHeight / 2f);
-            using var fill = new SolidBrush(DeltaTorTheme.Accent);
-            g.FillPath(fill, path);
+            // 0..FullAt maps to 0..barW, so reaching the stop point fills the bar.
+            var frac = Math.Clamp(pct / (float)FullAt, 0f, 1f);
+            if (frac > 0f)
+            {
+                var done = new RectangleF(barX, barY, Math.Max(BarHeight, barW * frac), BarHeight);
+                using var path = DrawUtil.RoundedRect(done, BarHeight / 2f);
+                using var fill = new SolidBrush(
+                    frac >= 1f ? DeltaTorTheme.Green : DeltaTorTheme.Accent);
+                g.FillPath(fill, path);
+            }
+            var label = pct + "%";
+            Draw(g, label, font, new Rectangle(barX + barW + 8, y + 2, valueW - 8, RowHeight),
+                frac >= 1f ? DeltaTorTheme.GreenLight : DeltaTorTheme.Muted);
+        }
+        else
+        {
+            Draw(g, "failed", font, new Rectangle(barX, y + 2, barW + valueW - 8, RowHeight),
+                DeltaTorTheme.Red);
         }
     }
 

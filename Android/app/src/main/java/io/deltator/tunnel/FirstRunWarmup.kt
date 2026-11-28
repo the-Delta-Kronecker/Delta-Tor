@@ -33,9 +33,9 @@ object FirstRunWarmup {
 
     /**
      * Where a round stops: as soon as the race reaches this percentage, the round
-     * is over and the next one starts. This is the stop that was asked for.
+     * is over and the next one starts.
      */
-    private const val STOP_PERCENT = 25
+    private const val STOP_PERCENT = 30
 
     /**
      * How long a round keeps running after it first reaches [STOP_PERCENT], so the

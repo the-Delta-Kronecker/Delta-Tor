@@ -178,27 +178,26 @@ public sealed class MainForm : Form
     }
 
     /// <summary>
-    /// Run the first-run network check in its own dialog, once this install is due
-    /// one.
+    /// Offer the first-run network check, once this install is due one.
     ///
-    /// The check is started first and the dialog opened on it, rather than the
-    /// dialog deciding when to begin: the dialog is a view of the check, so it must
-    /// never be the thing that starts it or the two can disagree about whether it is
-    /// running.
+    /// The dialog opens idle and the user presses START: the check makes four
+    /// connects, and starting that without being asked the moment the app opens is
+    /// not something to do on someone's behalf. The window is a view of the check
+    /// and the button is what starts it, so the two cannot disagree about whether
+    /// it is running.
     /// </summary>
     private void WarmupIfDue()
     {
         if (!FirstRunWarmup.Pending) return;
         // Something already owns the runners: a connect in flight, a stop tearing
-        // down, or another modal. The check is not urgent - it is only here to make
-        // the first connect faster - so it simply does not run this time.
+        // down, or another modal. The check is not urgent, so it simply does not
+        // run this time.
         if (_noticeOpen || _modalChildOpen) return;
         if (AppState.State.WarmupRunning || AppState.VpnStarted) return;
 
         _modalChildOpen = true;
         try
         {
-            _ = BridgeRace.RunFirstRunWarmupAsync();
             using var dialog = new WarmupDialog();
             dialog.ShowDialog(this);
         }
