@@ -1393,9 +1393,39 @@ class TorVpnService : VpnService() {
         }
     }
 
+    /**
+     * Give the notification its one action: Stop VPN, and only while it means
+     * something.
+     *
+     * Stop VPN takes the device off Tor while the Tor core stays bootstrapped, so
+     * it is offered exactly when the tunnel is up — either the plain VPN or the
+     * proxy chain, both of which read as "VPN" to the user and both of which have
+     * their own stop route. With nothing running there is no button to show, and
+     * "Start VPN" is deliberately not offered from the shade: a button that takes
+     * the machine off the network from a lock screen is not one to leave lying
+     * around.
+     */
+    private fun withStateActions(
+        builder: NotificationCompat.Builder
+    ): NotificationCompat.Builder {
+        val s = AppState.state.value
+        // Real icons, not addAction(0, ...). Zero is a resource id that resolves to
+        // nothing, and a row whose icon cannot be loaded is dropped whole by some
+        // ROMs -- which is why the drawable has to exist rather than be passed 0.
+        val chainLive = AppState.chainState.value.status == AppState.ChainStatus.CONNECTING ||
+            AppState.chainState.value.status == AppState.ChainStatus.CONNECTED
+        when {
+            chainLive ->
+                builder.addAction(R.drawable.ic_notification_stop, "Stop VPN", chainDisconnectPendingIntent)
+            s.connected ->
+                builder.addAction(R.drawable.ic_notification_stop, "Stop VPN", stopVpnPendingIntent)
+        }
+        return builder
+    }
+
     private fun notifyTraffic(text: String) {
         val parts = text.split('|')
-        val notification = NotificationCompat.Builder(this, CHANNEL_VPN_STATUS)
+        val builder = NotificationCompat.Builder(this, CHANNEL_VPN_STATUS)
             .setSmallIcon(R.drawable.ic_tor)
             .setContentTitle(parts[0])
             .setContentText(parts[1])
@@ -1405,8 +1435,7 @@ class TorVpnService : VpnService() {
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
-        postNotification(notification)
+        postNotification(withStateActions(builder).build())
     }
 
     // The notification carries no action buttons by request: it is a status
@@ -1964,13 +1993,13 @@ class TorVpnService : VpnService() {
     }
 
     /**
-     * The one intent the notification carries, built once: tapping it opens the
-     * app. The shade has no action buttons, so nothing else needs a PendingIntent.
+     * The intents the notification carries, built once.
      *
-     * Built once because it never varies: same activity, same request code. Every
-     * build was handing a fresh one to the framework anyway, and each of those is a
-     * call across to the system server — with a notification rebuilt once a second
-     * that is a pointless Binder call a second for the life of the connection.
+     * They never vary: same activity, same two actions, same request codes. Every
+     * build was handing a fresh one to the framework anyway, and each of those is
+     * a call across to the system server. With a notification rebuilt once a
+     * second that is three pointless Binder calls a second for the life of the
+     * connection.
      */
     private val mainPendingIntent: PendingIntent by lazy {
         val intent = Intent(this, MainActivity::class.java).apply {
@@ -1979,6 +2008,31 @@ class TorVpnService : VpnService() {
         PendingIntent.getActivity(
             this,
             1,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private val stopVpnPendingIntent: PendingIntent by lazy {
+        val intent = Intent(this, TorVpnService::class.java).apply {
+            action = ACTION_STOP_VPN
+        }
+        PendingIntent.getService(
+            this,
+            3,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    /** Ends the chain and restores the plain Tor VPN — the shade's key while it is up. */
+    private val chainDisconnectPendingIntent: PendingIntent by lazy {
+        val intent = Intent(this, TorVpnService::class.java).apply {
+            action = ACTION_CHAIN_DISCONNECT
+        }
+        PendingIntent.getService(
+            this,
+            5,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
