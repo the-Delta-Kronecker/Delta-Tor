@@ -21,7 +21,7 @@ namespace DeltaTor.App.Controls;
 /// </summary>
 public sealed partial class DrawerPanel : Panel
 {
-    private const string RepoUrl = "https://github.com/Delta-Kronecker/Delta-Tor";
+    private const string RepoUrl = "https://github.com/Sign-Function/Delta-Tor";
 
     // Card geometry shared by the ADVANCED builders.
     private const float CardMargin = 20f;

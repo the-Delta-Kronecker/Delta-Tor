@@ -34,7 +34,7 @@ namespace DeltaTor.Core;
 ///    the bundled lyrebird through its socks5 CMETHOD lines; the fork
 ///    sample's `Transport/*.exe` exec lines point at a layout this app
 ///    does not ship).
-///  - The bundled core is the Delta-Kronecker/tor fork, so the full Conflux
+///  - The bundled core is the Sign-Function/tor fork, so the full Conflux
 ///    family is live here: `ConfluxEnabled 1` with `ConfluxClientUX
 ///    throughput`, 32 prebuilt and linked sets of 2 legs, and set selection
 ///    over the best-RTT 10%. On stock Tor the ConfluxNum* lines would abort

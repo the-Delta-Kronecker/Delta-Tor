@@ -16,7 +16,7 @@ namespace DeltaTor.Core;
 public static class ReleaseChecker
 {
     private const string TAG = "ReleaseChecker";
-    private const string Repo = "Delta-Kronecker/Delta-Tor";
+    private const string Repo = "Sign-Function/Delta-Tor";
     private const string ApiLatest = "https://api.github.com/repos/" + Repo + "/releases/latest";
     private const string GithubUrl = "https://github.com/" + Repo;
     private const int TimeoutMs = 8_000;

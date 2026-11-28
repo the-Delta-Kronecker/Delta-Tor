@@ -26,8 +26,8 @@ public static class InstallCounter
     /// stay distinguishable in the same release (see PLAN 2.2).
     /// </summary>
     private const string AssetUrl =
-        "https://github.com/Delta-Kronecker/ForInstallationStatistics/releases/download/" +
-        "ForInstallationStatistics/DeltaTorwindows213";
+        "https://github.com/Sign-Function/Statistics/releases/download/DeltaTor/" +
+        "install-windows";
 
     public static void CountInstall()
     {

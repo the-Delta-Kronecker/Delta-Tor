@@ -9,9 +9,9 @@
 #   Android/app/src/main/assets/torrc
 #
 #   Core release assets (moving 'latest' tag):
-#     https://github.com/Delta-Kronecker/tor/releases/download/latest/tor-android-<abi>.zip
+#     https://github.com/Sign-Function/tor/releases/download/latest/tor-android-<abi>.zip
 #   Default torrc (branch file, fetched on every run):
-#     https://github.com/Delta-Kronecker/tor/raw/refs/heads/main/torrc-android
+#     https://github.com/Sign-Function/tor/raw/refs/heads/main/torrc-android
 #
 # Each core zip carries, at its ROOT, a `libtor.so` that is NOT runnable, a `tor`
 # executable, a `torrc` and data/geoip*. The fork's Android build links libtor.so

@@ -13,7 +13,7 @@ import android.content.SharedPreferences
  * overrides the forced defaults in [TorRunner] when it declares them.
  *
  * The default is the fork's own torrc-android, fetched from the
- * Delta-Kronecker/tor branch (refs/heads/main) into `assets/torrc` at build time
+ * Sign-Function/tor branch (refs/heads/main) into `assets/torrc` at build time
  * (Android/fetch-tor.sh), so the tuning the core was built with is the tuning the
  * app starts from, and it tracks the branch. [builtinTemplate] is only a
  * last-resort copy for a build that skipped the fetch.

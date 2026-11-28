@@ -116,7 +116,7 @@ public static partial class ParallelTorManager
     }
 
     private const string BridgeBaseUrl =
-        "https://raw.githubusercontent.com/Delta-Kronecker/Tor-Bridges-Collector/refs/heads/main/bridge";
+        "https://raw.githubusercontent.com/Sign-Function/Tor-Bridges-Collector/refs/heads/main/bridge";
 
     /// <summary>
     /// Remote bridge lists per transport. webtunnel is published as two files

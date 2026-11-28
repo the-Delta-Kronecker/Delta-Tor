@@ -30,7 +30,7 @@ jobs:
             "ndk;29.0.14206865"
 
       - name: Fetch the Tor core (libtor.so) and the default torrc for every ABI
-        # Neither is committed: the core is fetched from the Delta-Kronecker/tor
+        # Neither is committed: the core is fetched from the Sign-Function/tor
         # release and pinned by the SHA-256 the release publishes, and the default
         # torrc comes from the fork's branch (torrc-android), so the app always
         # builds on the newest fork core and its matching default config.

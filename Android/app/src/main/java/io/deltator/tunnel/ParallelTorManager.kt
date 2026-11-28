@@ -151,7 +151,7 @@ object ParallelTorManager {
     fun baseTransportOf(name: String): String = name.substringBefore(MEMORY_SUFFIX)
 
     private const val BRIDGE_BASE_URL =
-        "https://raw.githubusercontent.com/Delta-Kronecker/Tor-Bridges-Collector/refs/heads/main/bridge"
+        "https://raw.githubusercontent.com/Sign-Function/Tor-Bridges-Collector/refs/heads/main/bridge"
 
     /**
      * Remote bridge lists per transport. webtunnel is published as two files and

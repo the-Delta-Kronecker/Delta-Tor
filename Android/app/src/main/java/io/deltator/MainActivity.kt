@@ -703,7 +703,7 @@ private fun WarnIcon(modifier: Modifier = Modifier, color: Color = DeltaTor.Ambe
     }
 }
 
-private const val REPO_URL = "https://github.com/Delta-Kronecker/Delta-Tor"
+private const val REPO_URL = "https://github.com/Sign-Function/Delta-Tor"
 
 /**
  * How many countries the picker leads with, by exit bandwidth.
