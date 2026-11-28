@@ -370,4 +370,25 @@ jobs:
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
           files: dist/*.apk
-          generate_release_notes: true
+          # The release key was rotated (see Android/release-signing-cert.sha256),
+          # so an APK from here on cannot install over one signed with the old
+          # key: Android refuses a mismatched signature and the install just
+          # fails. Users would see that with no explanation, so this is the body
+          # rather than a note appended under generated notes -- when `body` and
+          # `generate_release_notes` are both set, the explicit body wins, which
+          # would silently drop the warning if it were written the other way.
+          body: |
+            ## Upgrading from an earlier version? Read this first.
+
+            This release is signed with a **new certificate**. Android will not
+            install it over a previous version, because the signature does not
+            match — the update will simply fail.
+
+            **To install it:** uninstall DeltaTor first, then install this APK.
+
+            **Uninstalling clears the app's data** — your settings, saved
+            locations and remembered bridges. Note anything you want to keep
+            before you do.
+
+            This is a one-time change. Later versions install normally over this
+            one.
