@@ -1,5 +1,5 @@
 # fetch-binaries.ps1 G�� fetch the pinned official Tor Expert Bundle for Windows
-# and overlay its core with the Delta-Kronecker/tor fork build.
+# and overlay its core with the Sign-Function/tor fork build.
 #
 #   Base archive (official, pinned):
 #   https://dist.torproject.org/torbrowser/16.0.1/tor-expert-bundle-windows-x86_64-16.0.1.tar.gz
@@ -7,14 +7,14 @@
 #      bundle directory layout the app resolves at runtime.
 #
 #   Fork core overlay (moving 'latest' tag):
-#   https://github.com/Delta-Kronecker/tor/releases/download/latest/tor-windows-x86_64.zip
+#   https://github.com/Sign-Function/tor/releases/download/latest/tor-windows-x86_64.zip
 #   -> tor.exe + its MinGW DLLs replace the official ones inside tor/, and the
 #      fork's own data/geoip / data/geoipv6 replace data/geoip / data/geoip6.
 #      Verified against the asset digest the GitHub API publishes for the
 #      release, which is the pin for a tag that moves.
 #
 #   Default torrc (branch file, fetched on every run):
-#   https://github.com/Delta-Kronecker/tor/raw/refs/heads/main/torrc-windows
+#   https://github.com/Sign-Function/tor/raw/refs/heads/main/torrc-windows
 #   -> Windows/assets/torrc-default, which the App csproj copies next to the exe
 #      and DeltaTor.Core.TorrcSettings reads as the shipped default template.
 #      There is no release asset to pin, so it is fetched on every run; a failed
@@ -68,7 +68,7 @@ $VendorDir = Join-Path $PSScriptRoot 'vendor'
 $TargetDir = Join-Path $VendorDir $BaseName
 
 # Default torrc from the fork's branch (see the header).
-$TorrcUrl  = 'https://github.com/Delta-Kronecker/tor/raw/refs/heads/main/torrc-windows'
+$TorrcUrl  = 'https://github.com/Sign-Function/tor/raw/refs/heads/main/torrc-windows'
 $TorrcDest = Join-Path $PSScriptRoot 'assets/torrc-default'
 
 # SHA-256 from the official signed checksums:
@@ -137,9 +137,10 @@ function Assert-Hash([string]$Path) {
 # ---------------------------------------------------------------------------
 $Se7enVersion = '1.0.0'
 $Se7enArchive = "Se7enTun-$Se7enVersion-win-x64.zip"
-$Se7enUrl     = "https://github.com/Delta-Kronecker/tun/releases/download/v$Se7enVersion/$Se7enArchive"
-# SHA-256 of the release asset above, recorded when it was first pinned.
-$Se7enSha256  = 'cc6a23e5481ec3ac0f123870941e7146dba53595f464bc133edc39e8c6c23f06'
+$Se7enUrl     = "https://github.com/Sign-Function/tun/releases/download/v$Se7enVersion/$Se7enArchive"
+# SHA-256 of the release asset above, recorded from the Sign-Function/tun v1.0.0
+# release and verified locally against the published asset.
+$Se7enSha256  = 'f5cee9d3f6c94250353d68e02ae5dd0513fb897f5cd40a9feefa1253a8272aea'
 $Se7enLibDir  = Join-Path $PSScriptRoot 'libs/se7entun'
 $Se7enDll     = Join-Path $Se7enLibDir 'Se7enTun.dll'
 $Se7enPlane   = Join-Path $Se7enLibDir 'Resources/tun2socks/tun2socks.exe'
@@ -271,13 +272,13 @@ else {
 
 # ---------------------------------------------------------------------------
 # Fork core overlay: replace the official tor.exe (and its DLLs, and the geoip
-# pair) with the Delta-Kronecker/tor build. The 'latest' tag moves, so the pin
+# pair) with the Sign-Function/tor build. The 'latest' tag moves, so the pin
 # is the asset digest the GitHub API publishes for the release.
 # ---------------------------------------------------------------------------
 $ForkTag       = 'latest'
 $ForkArchive   = 'tor-windows-x86_64.zip'
-$ForkDownload  = "https://github.com/Delta-Kronecker/tor/releases/download/$ForkTag/$ForkArchive"
-$ForkApi       = "https://api.github.com/repos/Delta-Kronecker/tor/releases/tags/$ForkTag"
+$ForkDownload  = "https://github.com/Sign-Function/tor/releases/download/$ForkTag/$ForkArchive"
+$ForkApi       = "https://api.github.com/repos/Sign-Function/tor/releases/tags/$ForkTag"
 $ForkMarker    = Join-Path $BundleRootResolved '.fork-core'
 
 function Get-ForkDigest {
