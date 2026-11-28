@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# fetch-tor.sh - fetch the Delta-Kronecker/tor Android cores (libtor.so) and the
+# fetch-tor.sh - fetch the Sign-Function/tor Android cores (libtor.so) and the
+# default torrc from that repository's release 'latest' tag and its main branch.
 # fork's default torrc, and drop them into the app:
 #
 #   Android/app/src/main/jniLibs/arm64-v8a/libtor.so
@@ -46,7 +47,7 @@
 #
 set -euo pipefail
 
-TOR_REPO="Delta-Kronecker/tor"
+TOR_REPO="Sign-Function/tor"
 TOR_TAG="latest"
 API_URL="https://api.github.com/repos/${TOR_REPO}/releases/tags/${TOR_TAG}"
 DOWNLOAD_BASE="https://github.com/${TOR_REPO}/releases/download/${TOR_TAG}"
