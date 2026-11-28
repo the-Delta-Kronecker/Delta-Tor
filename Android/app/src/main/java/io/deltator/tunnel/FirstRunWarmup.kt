@@ -4,6 +4,7 @@ import android.content.Context
 import io.deltator.AppState
 import io.deltator.Config
 import io.deltator.util.AppLog as Log
+import kotlinx.coroutines.CancellationException
 
 /**
  * The first-run network check: the one time the app connects before the user

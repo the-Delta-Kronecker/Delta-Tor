@@ -147,18 +147,22 @@ public sealed class WarmupDialog : CardForm
         using (var brush = new SolidBrush(DeltaTorTheme.Text))
         using (var muted = new SolidBrush(DeltaTorTheme.Muted))
         {
-            var y = (float)_textTop;
+            var lift = (float)_textTop;
             var lead = "DeltaTor is testing which connections work on your network, " +
                        "so later connects are faster.";
             var leadSize = Measure(lead, body, innerW);
-            Draw(g, lead, body, new Rectangle(Pad, (int)y, innerW, (int)Math.Ceiling(leadSize.Height)), DeltaTorTheme.Text);
-            y += leadSize.Height + LineGap;
+            Draw(g, lead, body,
+                new Rectangle(Pad, (int)lift, innerW, (int)MathF.Ceiling(leadSize.Height)),
+                DeltaTorTheme.Text);
+            lift += leadSize.Height + LineGap;
 
             var note = $"This runs {_total} short attempts and stops after a few seconds each. " +
-                       "It will not connect you — you start the first connection yourself " +
+                       "It will not connect you \u2014 you start the first connection yourself " +
                        "when this closes.";
             var noteSize = Measure(note, body, innerW);
-            Draw(g, note, body, new Rectangle(Pad, (int)y, innerW, (int)Math.Ceiling(noteSize.Height)), DeltaTorTheme.Muted);
+            Draw(g, note, body,
+                new Rectangle(Pad, (int)lift, innerW, (int)MathF.Ceiling(noteSize.Height)),
+                DeltaTorTheme.Muted);
         }
 
         // The round counter, then one row per transport with its own percentage.
