@@ -753,7 +753,10 @@ private fun WarmupScreen(
                     onClick = onStart,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = DeltaTor.Accent,
-                        contentColor = DeltaTor.OnSecondary
+                        // Dark on the light accent, matching the filled pill on
+                        // Windows (OnSecondary). The Android theme has no named
+                        // "on accent" colour, so it is written here.
+                        contentColor = Color(0xFF001611)
                     )
                 ) {
                     Text(
