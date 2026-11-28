@@ -19,6 +19,7 @@ public sealed partial class DrawerPanel
     private HashSet<string> _autoTransports = new(Config.AutoTransports, StringComparer.Ordinal);
     private bool _autoRecovery = Config.AutoRecovery;
     private bool _runMemory = Config.RunMemory;
+    private bool _dnsThroughTor = Config.DnsThroughTor;
     private string _customBridges = Config.CustomBridges;
     private bool _proxyOnly = Config.ProxyOnlyMode;
     private bool _loggingOn = Config.LoggingEnabled;
@@ -376,6 +377,31 @@ public sealed partial class DrawerPanel
                 Invalidate();
             });
         cy += toggle2.H;
+
+        var toggle3 = MakeToggle(x, iw, cy,
+            "DNS THROUGH TOR",
+            _dnsThroughTor
+                ? "On. Every lookup on this PC goes through the tunnel while you " +
+                  "are connected, so your provider cannot see which names you " +
+                  "resolve. Turn it off if some app cannot resolve names."
+                : "Off. Name lookups stay with your network; only the traffic that " +
+                  "goes through DeltaTor is hidden. Turn it on to send every " +
+                  "lookup through the tunnel as well.",
+            _dnsThroughTor,
+            () =>
+            {
+                _dnsThroughTor = !_dnsThroughTor;
+                Config.DnsThroughTor = _dnsThroughTor;
+                // Turning it off has to take effect now, not at the next disconnect:
+                // the adapters are still pointed at the relay from the connect that
+                // applied it, and the user is switching it off precisely because
+                // something is not resolving. The relay keeps running either way;
+                // this only hands name resolution back to the network.
+                if (!_dnsThroughTor) TorDns.RestoreMachineDns();
+                MarkDirty();
+                Invalidate();
+            });
+        cy += toggle3.H;
 
         var cardH = cy + CardPadY;
 

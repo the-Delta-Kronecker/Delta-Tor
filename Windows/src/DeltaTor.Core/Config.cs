@@ -293,6 +293,25 @@ public static class Config
     public static bool SystemProxyMode => ConnectionMode == ModeSystemProxy;
 
     /// <summary>
+    /// Whether the machine's resolvers are pointed at Tor while connected.
+    ///
+    /// Off by default. This is the one part of a connect that changes every
+    /// adapter's DNS rather than a single per-user setting, so it is the thing
+    /// most likely to outlive the app after a crash and the thing most likely to
+    /// break name resolution for someone who never wanted it routed: with it on,
+    /// every lookup on the machine goes through the tunnel, and with it off the
+    /// machine keeps resolving through whatever the network gave it.
+    ///
+    /// The relay itself is unaffected — Tor still resolves for the tunnel's own
+    /// traffic; this only decides whether the operating system is pointed at it.
+    /// </summary>
+    public static bool DnsThroughTor
+    {
+        get => GetBool("dns_through_tor", false);
+        set => SetBool("dns_through_tor", value);
+    }
+
+    /// <summary>
     /// Whether a connect also races the bridges this app has already proven.
     /// A toggle about the runners, not the learning: bridges that bootstrapped
     /// are recorded either way; off just stops the memory runner from joining.

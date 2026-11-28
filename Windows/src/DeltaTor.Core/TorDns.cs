@@ -67,6 +67,11 @@ public static class TorDns
     /// Bring the relay up (once per session) and aim it at this runner's
     /// DNSPort. Called every time a winner is known, so it doubles as the
     /// recovery repoint without restarting anything.
+    ///
+    /// The relay runs either way. It is what the tunnel's own lookups use, so a
+    /// connect still needs it; only pointing the machine's adapters at it is
+    /// governed by Config.DnsThroughTor, which ApplyPhysical and ApplyTunnelAdapter
+    /// enforce.
     /// </summary>
     public static void Start(int dnsPort)
     {
@@ -81,7 +86,10 @@ public static class TorDns
                     return;
                 }
 
-                AppLog.I(Tag, $"DNS relay up on {_relay.AddressV4}:53 (DNS goes to Tor)");
+                AppLog.I(Tag, Config.DnsThroughTor
+                    ? $"DNS relay up on {_relay.AddressV4}:53 (DNS goes to Tor)"
+                    : $"DNS relay up on {_relay.AddressV4}:53 (machine DNS left alone; " +
+                      "DNS-through-Tor is off)");
             }
 
             _relay.PointTo(dnsPort);
@@ -97,6 +105,13 @@ public static class TorDns
     /// <summary>Point every physical adapter's resolver at the relay.</summary>
     public static void ApplyPhysical()
     {
+        // The user's choice decides whether the machine is pointed at Tor at all
+        // (see Config.DnsThroughTor). Gating here rather than at the call sites
+        // means no future caller can route the machine's DNS by forgetting the
+        // check, and Stop() below still restores unconditionally, so turning the
+        // setting off mid-session is undone by the next connect or disconnect.
+        if (!Config.DnsThroughTor) return;
+
         string v4;
         string? v6;
         lock (Gate)
@@ -112,6 +127,8 @@ public static class TorDns
     /// <summary>Point a mode's own adapter (TUN or chain) at the relay.</summary>
     public static void ApplyTunnelAdapter(string adapterName)
     {
+        if (!Config.DnsThroughTor) return;
+
         string v4;
         string? v6;
         lock (Gate)
@@ -127,6 +144,11 @@ public static class TorDns
     /// <summary>Slow-tick guard: re-assert the resolvers if something reset them.</summary>
     public static void KeepApplied()
     {
+        // Nothing to re-assert when the machine was never pointed at the relay:
+        // VerifyAndReapply would otherwise see the untouched resolvers as drift
+        // and write the relay back in, undoing the setting a few seconds later.
+        if (!Config.DnsThroughTor) return;
+
         // The stats loop ticks as fast as once a second; reading every adapter's
         // resolver list that often is pointless churn. Ten seconds still catches
         // a data plane that re-asserts its own DNS well before anyone notices.
@@ -135,6 +157,22 @@ public static class TorDns
         if (now - last < GuardIntervalMs) return;
         Interlocked.Exchange(ref _lastGuardAt, now);
         SystemDns.VerifyAndReapply();
+    }
+
+    /// <summary>
+    /// Undo the machine-wide part of the setting without touching the relay.
+    ///
+    /// Called when the user switches DNS-through-Tor off while connected. Waiting
+    /// for the next disconnect would leave the adapters pointed at the relay for as
+    /// long as the tunnel stays up, which is exactly backwards: someone turns this
+    /// off because name resolution broke, and the fix has to land immediately. The
+    /// relay itself keeps running for the tunnel's own lookups.
+    /// </summary>
+    public static void RestoreMachineDns()
+    {
+        SystemDns.Restore();
+        SystemDns.Flush();
+        AppLog.I(Tag, "DNS-through-Tor turned off; resolvers restored");
     }
 
     /// <summary>Put every resolver back and stop the relay. The full teardown.</summary>

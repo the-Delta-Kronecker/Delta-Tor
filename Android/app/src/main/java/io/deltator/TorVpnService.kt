@@ -1326,7 +1326,7 @@ class TorVpnService : VpnService() {
      *
      * That check is the whole point. The notification used to be rebuilt and
      * reposted unconditionally, once a second, for as long as the VPN was on: a
-     * fresh builder, three fresh PendingIntents and a Binder call to SystemUI,
+     * fresh builder, a fresh PendingIntent and a Binder call to SystemUI,
      * sixty times a minute, to redraw two numbers that had not moved. Reposting a
      * notification that says the same thing is not free even when nothing
      * changes, and a VPN that nobody is using is the state it spends most of its
@@ -1395,7 +1395,7 @@ class TorVpnService : VpnService() {
 
     private fun notifyTraffic(text: String) {
         val parts = text.split('|')
-        val builder = NotificationCompat.Builder(this, CHANNEL_VPN_STATUS)
+        val notification = NotificationCompat.Builder(this, CHANNEL_VPN_STATUS)
             .setSmallIcon(R.drawable.ic_tor)
             .setContentTitle(parts[0])
             .setContentText(parts[1])
@@ -1405,46 +1405,13 @@ class TorVpnService : VpnService() {
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-        postNotification(withStateActions(builder).build())
+            .build()
+        postNotification(notification)
     }
 
-    /**
-     * Give the notification the two actions that make sense right now.
-     *
-     * "Disconnect" is always there and always means the same thing: kill the VPN
-     * and every Tor core. The other action depends on which half of the engine is
-     * alive. With the VPN up, the useful one is to take the device off Tor while
-     * the core stays bootstrapped; with the VPN already off, it is the other way
-     * round. Offering "Stop VPN" on an already stopped VPN would be a button that
-     * can only ever answer "nothing to stop", and with the engine shut down
-     * neither action applies, so the row is left off.
-     */
-    private fun withStateActions(
-        builder: NotificationCompat.Builder
-    ): NotificationCompat.Builder {
-        val s = AppState.state.value
-        // Real icons, not addAction(0, ...). Zero is a resource id that resolves to
-        // nothing, and a row whose icon cannot be loaded is dropped whole by some
-        // ROMs -- which is what made these buttons appear on some phones and not
-        // others. See the ic_notification_* drawables.
-        builder.addAction(R.drawable.ic_notification_disconnect, "Disconnect", disconnectPendingIntent)
-        // In proxy mode there is no tunnel, so neither VPN action has anything to
-        // act on: startVpn and stopVpn both refuse while Config.proxyOnlyMode is
-        // set. Shipping them anyway put a live-looking button in the shade that
-        // did nothing when tapped. Disconnect is the only action that still works.
-        // The chain reads the same way here -- VpnState is empty all through it --
-        // so its gate is on the chain's own state, and its route is the chain
-        // disconnect, which stops the chain and brings the plain Tor VPN back.
-        when {
-            AppState.chainState.value.status == AppState.ChainStatus.CONNECTING ||
-                AppState.chainState.value.status == AppState.ChainStatus.CONNECTED ->
-                builder.addAction(R.drawable.ic_notification_stop, "Stop VPN", chainDisconnectPendingIntent)
-            s.connected -> builder.addAction(R.drawable.ic_notification_stop, "Stop VPN", stopVpnPendingIntent)
-            s.torRunning && !Config.proxyOnlyMode ->
-                builder.addAction(R.drawable.ic_notification_start, "Start VPN", startVpnPendingIntent)
-        }
-        return builder
-    }
+    // The notification carries no action buttons by request: it is a status
+    // readout, and tapping it opens the app. Stopping is done from the screen,
+    // where the button says what it will do in the state the user can see.
 
     // --- Link loss and recovery ------------------------------------------------
 
@@ -1970,18 +1937,17 @@ class TorVpnService : VpnService() {
     }
 
     private fun buildNotification(text: String, progress: Boolean, progressValue: Int = 0): Notification {
-        return withStateActions(
-            NotificationCompat.Builder(this, CHANNEL_VPN_STATUS)
-                .setSmallIcon(R.drawable.ic_tor)
-                .setContentTitle("DeltaTor")
-                .setContentText(text)
-                .setContentIntent(mainPendingIntent)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setCategory(NotificationCompat.CATEGORY_SERVICE)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setProgress(100, progressValue, progress)
-        ).build()
+        return NotificationCompat.Builder(this, CHANNEL_VPN_STATUS)
+            .setSmallIcon(R.drawable.ic_tor)
+            .setContentTitle("DeltaTor")
+            .setContentText(text)
+            .setContentIntent(mainPendingIntent)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setProgress(100, progressValue, progress)
+            .build()
     }
 
     /**
@@ -1998,13 +1964,13 @@ class TorVpnService : VpnService() {
     }
 
     /**
-     * The three intents the notification carries, built once.
+     * The one intent the notification carries, built once: tapping it opens the
+     * app. The shade has no action buttons, so nothing else needs a PendingIntent.
      *
-     * They never vary: same activity, same two actions, same request codes. Every
-     * build was handing a fresh one to the framework anyway, and each of those is
-     * a call across to the system server. With a notification rebuilt once a
-     * second that is three pointless Binder calls a second for the life of the
-     * connection.
+     * Built once because it never varies: same activity, same request code. Every
+     * build was handing a fresh one to the framework anyway, and each of those is a
+     * call across to the system server — with a notification rebuilt once a second
+     * that is a pointless Binder call a second for the life of the connection.
      */
     private val mainPendingIntent: PendingIntent by lazy {
         val intent = Intent(this, MainActivity::class.java).apply {
@@ -2013,56 +1979,6 @@ class TorVpnService : VpnService() {
         PendingIntent.getActivity(
             this,
             1,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    private val disconnectPendingIntent: PendingIntent by lazy {
-        val intent = Intent(this, TorVpnService::class.java).apply {
-            action = ACTION_DISCONNECT
-        }
-        PendingIntent.getService(
-            this,
-            2,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    private val stopVpnPendingIntent: PendingIntent by lazy {
-        val intent = Intent(this, TorVpnService::class.java).apply {
-            action = ACTION_STOP_VPN
-        }
-        PendingIntent.getService(
-            this,
-            3,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    /** Puts the VPN back on top of a core that is already bootstrapped. */
-    private val startVpnPendingIntent: PendingIntent by lazy {
-        val intent = Intent(this, TorVpnService::class.java).apply {
-            action = ACTION_START_VPN
-        }
-        PendingIntent.getService(
-            this,
-            4,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    /** Ends the chain and restores the plain Tor VPN — the shade's second key while it is up. */
-    private val chainDisconnectPendingIntent: PendingIntent by lazy {
-        val intent = Intent(this, TorVpnService::class.java).apply {
-            action = ACTION_CHAIN_DISCONNECT
-        }
-        PendingIntent.getService(
-            this,
-            5,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
