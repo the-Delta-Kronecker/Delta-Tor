@@ -1,8 +1,15 @@
 # SHA-256 fingerprint of the certificate that signs release APKs.
 #
-# CN=DeltaTor, OU=Release, O=Delta-Kronecker, C=IR
-# Taken from the v2 signing block of the published v2.0.0 APKs and confirmed
-# with: keytool -printcert -file cert.der
+# CN=Delta-Kronecker, O=Delta-Kronecker, C=IR
+# Rotated 2026-11-28: the previous release key (CN=DeltaTor) was lost with the
+# original GitHub account's Actions secrets, which are write-only and cannot be
+# read back. This is the fingerprint of the replacement key, taken from the
+# keystore with keytool -list -v and confirmed against the signed APKs.
+#
+# Because the key changed, an APK from here on does NOT install over a build
+# signed with the old key: Android refuses a mismatched signature, so existing
+# users have to uninstall the previous version before installing this one, and
+# that uninstall clears their app data. The release notes say so.
 #
 # To re-check it after a deliberate key rotation, use either:
 #   keytool -list -v -keystore <your.jks> -alias <alias>     # look for "SHA256:"
@@ -17,4 +24,4 @@
 # fingerprint in a reviewed file is the whole point -- if it lived in a secret,
 # whoever rotated the key would rotate the expected value in the same breath and
 # the check would approve itself.
-F5:28:75:47:DE:AA:5F:31:3C:BA:39:95:45:83:02:23:4B:BF:3D:8E:7B:0D:92:F2:7C:33:38:37:45:6D:F7:EB
+55:5A:A8:5E:29:74:1F:C1:F7:26:2F:14:67:64:AE:BB:08:A0:57:8E:55:20:6D:2C:2C:2F:73:25:1C:8E:AF:41
