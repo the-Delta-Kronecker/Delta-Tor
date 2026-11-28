@@ -2,7 +2,7 @@
 # and overlay its core with the Sign-Function/tor fork build.
 #
 #   Base archive (official, pinned):
-#   https://dist.torproject.org/torbrowser/16.0.1/tor-expert-bundle-windows-x86_64-16.0.1.tar.gz
+#   https://dist.torproject.org/torbrowser/16.0.3/tor-expert-bundle-windows-x86_64-16.0.3.tar.gz
 #   -> provides lyrebird.exe (pluggable transports), torrc-defaults and the
 #      bundle directory layout the app resolves at runtime.
 #
@@ -22,14 +22,14 @@
 #
 #   The official archive is FLAT (no top-level directory): tor/, data/, docs/
 #   sit at the archive root. This script extracts it into
-#   Windows/vendor/tor-expert-bundle-windows-x86_64-16.0.1/ anyway, and
+#   Windows/vendor/tor-expert-bundle-windows-x86_64-16.0.3/ anyway, and
 #   Find-BundleRoot also tolerates any other layout by locating the directory
 #   that actually contains tor/tor.exe.
 #
 # Resolution order (first hit wins):
 #   1. already extracted -> Windows/vendor/**/ (bundle root with tor+lyrebird+geoip)
 #   2. local archive cache (repo root or Windows/) -> verify SHA-256 -> extract
-#   3. repo-root extracted cache (../tor-expert-bundle-windows-x86_64-16.0.1/) -> copy
+#   3. repo-root extracted cache (../tor-expert-bundle-windows-x86_64-16.0.3/) -> copy
 #   4. download from the pinned URL -> verify SHA-256 -> extract
 #   Then, on every path, the fork overlay runs unless the marker file says the
 #   currently published fork build is already applied.
@@ -60,7 +60,7 @@ $ErrorActionPreference = 'Stop'
 # bug only ever bit a developer on this machine.
 if (-not $CacheRoot) { $CacheRoot = Split-Path -Parent $PSScriptRoot }
 
-$Version   = '16.0.1'
+$Version   = '16.0.3'
 $BaseName  = "tor-expert-bundle-windows-x86_64-$Version"
 $Archive   = "$BaseName.tar.gz"
 $Url       = "https://dist.torproject.org/torbrowser/$Version/$Archive"
@@ -72,8 +72,8 @@ $TorrcUrl  = 'https://github.com/Sign-Function/tor/raw/refs/heads/main/torrc-win
 $TorrcDest = Join-Path $PSScriptRoot 'assets/torrc-default'
 
 # SHA-256 from the official signed checksums:
-# https://dist.torproject.org/torbrowser/16.0.1/sha256sums-signed-build.txt
-$ExpectedSha256 = '9eed3c3ff1fe43df034ce360196c9ec95472560d77ff55614d0cd5120edea27b'
+# https://dist.torproject.org/torbrowser/16.0.3/sha256sums-signed-build.txt
+$ExpectedSha256 = 'b70cabe2b93b5b1fd144466e42afaabe7a1a470228912657b3b5776e9cb7a9f1'
 
 function Write-Step([string]$Message) { Write-Host "[fetch] $Message" }
 
