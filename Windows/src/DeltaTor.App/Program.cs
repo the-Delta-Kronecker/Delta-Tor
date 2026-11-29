@@ -262,6 +262,19 @@ internal static class Program
         }
         ShowStartupNotices();
 
+        // The first-run network check, as its own window and nothing else -- the
+        // same shape as the language picker above, and for the same reason: it is
+        // the first thing this install does, so it must not appear over a main
+        // window that is already behind it. Shown here, before MainForm exists,
+        // and only on the install that still owes rounds (FirstRunWarmup.Init
+        // records an update as already done). It seeds the bridge memory and
+        // stops; it does not connect, and the main window opens idle afterwards.
+        if (FirstRunWarmup.Pending)
+        {
+            using var check = new WarmupDialog();
+            check.ShowDialog();
+        }
+
         Application.Run(new MainForm());
     }
 

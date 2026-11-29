@@ -45,12 +45,22 @@ public sealed class WarmupDialog : CardForm
     private readonly List<(string Name, int Percent)> _transports = new();
 
     private int _textTop;
+    private int _durationTop;
+    private int _counterTop;
     private int _rowsTop;
     private int _buttonsTop;
+
+    /// <summary>Line height allowed for the attempt counter above the bars.</summary>
+    private const int CounterLineH = 22;
 
     public WarmupDialog()
     {
         Text = "DeltaTor";
+
+        // A top-level window, like the language picker: it runs before the main
+        // window exists, so there is no owner to centre on and it centres on the
+        // screen instead.
+        StartPosition = FormStartPosition.CenterScreen;
 
         _start = new GradientPill
         {
@@ -121,12 +131,8 @@ public sealed class WarmupDialog : CardForm
         base.OnLoad(e);
         ReadState();
         Layout();
-        if (Owner is { } owner)
-        {
-            Location = new Point(
-                owner.Location.X + (owner.Width - Width) / 2,
-                owner.Location.Y + (owner.Height - Height) / 2);
-        }
+        // No owner to centre on: this runs before the main window exists, and
+        // StartPosition = CenterScreen has already placed it.
         Activate();
     }
 
@@ -135,18 +141,38 @@ public sealed class WarmupDialog : CardForm
         Layout();
     }
 
-    /// <summary>Where the text ends, so the rows and the buttons can follow it.</summary>
+    /// <summary>
+    /// Where each block ends, so the rows and the buttons can follow in order.
+    ///
+    /// Every element the paint pass draws is measured here, in the same order and
+    /// with the same fonts: the body lines, then the duration line under them, then
+    /// the attempt counter, then the bars. Measuring only the body -- as this used
+    /// to -- left the duration line and the counter starting at the same y as the
+    /// last body line, which is the overlap that made the text look scrambled.
+    /// </summary>
     private void MeasureText(int width)
     {
         using var body = new Font(
             DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Regular);
+        using var small = new Font(
+            DeltaTorTheme.FontFamilyName, DeltaTorTheme.SmallPt, FontStyle.Regular);
         var innerW = width - Pad * 2;
+
         _textTop = Pad + 40;
         var h = 0f;
         foreach (var line in BodyLines())
             h += Measure(line, body, innerW).Height + 4f;
-        _rowsTop = _textTop + (int)h + 18;
-        _buttonsTop = _rowsTop + RowHeight * (_started ? MaxRows : 0) + 26;
+
+        // Duration line sits a few pixels under the body.
+        _durationTop = _textTop + (int)h + 6;
+        var durationH = Measure(S.Duration, small, innerW).Height;
+
+        // The counter is its own line below that; kept clear of both.
+        _counterTop = _durationTop + (int)durationH + 16;
+        _rowsTop = _counterTop + CounterLineH + 4;
+
+        var rows = _started ? MaxRows : 0;
+        _buttonsTop = _rowsTop + RowHeight * rows + 24;
     }
 
     private void Layout()
@@ -209,7 +235,7 @@ public sealed class WarmupDialog : CardForm
             // the first real connect is fast, and it costs about a minute.
             var durationSize = Measure(S.Duration, small, innerW);
             Draw(g, S.Duration, small,
-                new Rectangle(Pad, (int)lift + 4, innerW, (int)MathF.Ceiling(durationSize.Height)),
+                new Rectangle(Pad, _durationTop, innerW, (int)MathF.Ceiling(durationSize.Height)),
                 DeltaTorTheme.AccentSoft);
         }
 
@@ -221,13 +247,13 @@ public sealed class WarmupDialog : CardForm
         using (var small = new Font(
             DeltaTorTheme.FontFamilyName, DeltaTorTheme.SmallPt, FontStyle.Regular))
         {
-            var y = _rowsTop - RowHeight + 6;
             var label = _round > 0
                 ? S.Attempt.Replace("{round}", _round.ToString()).Replace("{total}", _total.ToString())
                 : S.Starting;
-            Draw(g, label, rowFont, new Rectangle(Pad, y, innerW, RowHeight), DeltaTorTheme.Text, rtl);
+            Draw(g, label, rowFont,
+                new Rectangle(Pad, _counterTop, innerW, CounterLineH), DeltaTorTheme.Text, rtl);
 
-            var ry = _rowsTop + 4;
+            var ry = _rowsTop;
             var rows = _transports.Count > 0
                 ? _transports.Take(MaxRows).ToList()
                 : new List<(string, int)>();

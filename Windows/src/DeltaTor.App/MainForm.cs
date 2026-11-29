@@ -164,50 +164,15 @@ public sealed class MainForm : Form
         if (LogReporter.ConsumePendingCrash() is { } crash) _pendingReport = crash;
         RefreshFromState();
 
-        // The first-run network check, in its own window. Queued after the notices
-        // so it never stacks on one, and only on the install that still owes rounds
-        // (see FirstRunWarmup.Init: an update never does). It seeds the bridge
-        // memory and then stops; it does not connect.
-        BeginInvoke(WarmupIfDue);
+        // The first-run network check is no longer offered from here: it runs as its
+        // own top-level window before this form exists (Program.Main), so it never
+        // appears over a main window. See WarmupDialog and Program.
 
         // Last of the first-run asks, and only after the notices above are done
         // with, so it never stacks on top of one. There is no installer-side way
         // to pin the app (see TaskbarPin), so the app asks - once, and only when
         // Windows says pinning is allowed at all.
         BeginInvoke(PinOfferIfDue);
-    }
-
-    /// <summary>
-    /// Offer the first-run network check, once this install is due one.
-    ///
-    /// The dialog opens idle and the user presses START: the check makes a few
-    /// connects, and starting that without being asked the moment the app opens is
-    /// not something to do on someone's behalf. The window is a view of the check
-    /// and the button is what starts it, so the two cannot disagree about whether
-    /// it is running.
-    /// </summary>
-    private void WarmupIfDue()
-    {
-        if (!FirstRunWarmup.Pending) return;
-        // Something already owns the runners: a connect in flight, a stop tearing
-        // down, or another modal. The check is not urgent, so it simply does not
-        // run this time.
-        if (_noticeOpen || _modalChildOpen) return;
-        if (AppState.State.WarmupRunning || AppState.VpnStarted) return;
-
-        _modalChildOpen = true;
-        try
-        {
-            using var dialog = new WarmupDialog();
-            dialog.ShowDialog(this);
-        }
-        finally
-        {
-            _modalChildOpen = false;
-        }
-        // The dialog closed with the check finished (or skipped): refresh so the
-        // screen shows the idle state the user connects from.
-        RefreshFromState();
     }
 
     /// <summary>

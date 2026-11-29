@@ -444,6 +444,11 @@ public sealed partial class DrawerPanel
 
             DrawToggle(g, toggle1, x, iw, sy, top);
             DrawToggle(g, toggle2, x, iw, sy, top);
+            // Drawn as well as reserved: the row's height was already counted into
+            // cardH above, so leaving this out left a blank strip under RUN MEMORY
+            // and the DNS switch invisible -- it looked like the setting had never
+            // been added.
+            DrawToggle(g, toggle3, x, iw, sy, top);
 
             _scrollHits.Add((ddContent, () => OpenDrop(ddContent,
                 TransportModes.ToList(), mode,
