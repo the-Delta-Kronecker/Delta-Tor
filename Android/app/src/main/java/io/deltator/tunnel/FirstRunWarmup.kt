@@ -13,11 +13,16 @@ import kotlinx.coroutines.CancellationException
  * A fresh install starts with nothing proven, so its first connect grinds
  * through whatever the collector published that day, and every bridge that
  * fails on the way costs the same timeout again on the next attempt. The check
- * races the normal plan [ROUNDS] times in a row, stopping each round as soon as
- * a bridge has actually proven itself, and keeps whatever the runners learned
+ * races a small plan [ROUNDS] times in a row, stopping each round as soon as a
+ * bridge has actually proven itself, and keeps whatever the runners learned
  * (the race banks every bridge descriptor it saw, on every way out -- see
  * ParallelTorManager.race's finally). The connect the user waits for then
  * starts with those bridges in front of the list.
+ *
+ * Two rounds, three cores each, and a 30-second cap per round: about a minute
+ * end to end, which is what the screen tells the user to expect. The plan is
+ * fixed rather than the user's own mode -- vanilla, obfs4 and webtunnel are the
+ * three transports every install can race, and each one seeds its own pool.
  *
  * First run only, and the decision is frozen once, at application start, from
  * [Config.firstRunNoticeShown]: a fresh install has not shown the notice yet, an
@@ -29,7 +34,22 @@ object FirstRunWarmup {
     private const val TAG = "FirstRunWarmup"
 
     /** How many times the plan is raced before the user's own connect. */
-    const val ROUNDS = 4
+    const val ROUNDS = 2
+
+    /**
+     * The three transports every round races, side by side.
+     *
+     * The same trio [ParallelTorManager.TransportCombined] is built from, chosen
+     * because they are the transports a fresh install can always fetch and each
+     * seeds a separate pool. The check runs the plan itself, not the memory twins
+     * and not the user's own mode: it is here to prove paths, not to reproduce the
+     * connect they will start afterwards.
+     */
+    val TRANSPORTS = listOf(
+        ParallelTorManager.TRANSPORT_VANILLA,
+        ParallelTorManager.TRANSPORT_OBFS4,
+        ParallelTorManager.TRANSPORT_WEBTUNNEL
+    )
 
     /**
      * Where a round stops: as soon as the race reaches this percentage, the round
@@ -45,11 +65,12 @@ object FirstRunWarmup {
     private const val PROOF_GRACE_MS = 4_000L
 
     /**
-     * The backstop for a round that never reaches the stop percentage at all: a
-     * plan stuck below 25% for this long is not going to get there, and four such
-     * rounds would add up to a wait the user would call hung.
+     * The hard cap on a round. Whatever the plan has done by then, it is stopped:
+     * a round that has not reached the stop point in this long is not going to, and
+     * the screen promised roughly a minute for the whole check. Two rounds at this
+     * cap is exactly that minute.
      */
-    private const val ROUND_TIMEOUT_MS = 60_000L
+    private const val ROUND_TIMEOUT_MS = 30_000L
 
     /**
      * The other backstop: a round that is climbing but has not proved anything and
@@ -113,10 +134,6 @@ object FirstRunWarmup {
         context: Context,
         basePort: Int,
         sessionId: Int,
-        transportMode: String,
-        customBridges: String,
-        autoTransports: Set<String>,
-        runMemory: Boolean,
         onRoundProgress: (round: Int, total: Int, progress: Map<String, Int>) -> Unit
     ): Boolean {
         while (pending) {
@@ -134,10 +151,13 @@ object FirstRunWarmup {
                     context = context,
                     basePort = basePort,
                     sessionId = sessionId,
-                    transportMode = transportMode,
-                    customBridges = customBridges,
-                    autoTransports = autoTransports,
-                    runMemory = runMemory
+                    transportMode = ParallelTorManager.TRANSPORT_AUTO,
+                    customBridges = "",
+                    autoTransports = TRANSPORTS.toSet(),
+                    // The check races the plan itself and nothing else: the memory
+                    // twins are what the real connect uses, and each round already
+                    // banks whatever it proves into the pools.
+                    runMemory = false
                 ) { snapshot ->
                     val progress = snapshot.mapValues { (_, r) ->
                         if (r.failed != null) -1 else r.progress()

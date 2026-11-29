@@ -408,15 +408,7 @@ class TorVpnService : VpnService() {
                 FirstRunWarmup.run(
                     context = applicationContext,
                     basePort = Config.proxyPort,
-                    sessionId = Log.beginSession("warmup"),
-                    transportMode = Config.transportMode,
-                    customBridges = Config.customBridges,
-                    autoTransports = Config.autoTransports,
-                    // The first-run check races the plan itself and nothing else.
-                    // The memory twins are what the real connect uses; racing them
-                    // here would test a path the user has not chosen yet, and the
-                    // check already banks whatever its own rounds prove.
-                    runMemory = false
+                    sessionId = Log.beginSession("warmup")
                 ) { round, total, progress ->
                     AppState.update {
                         it.copy(transports = progress, warmupRound = round, warmupTotal = total)

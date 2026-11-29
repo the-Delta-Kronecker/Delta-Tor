@@ -7,11 +7,17 @@ namespace DeltaTor.App;
 /// The startup language picker (Android LanguagePickerDialog): English,
 /// Russian and Persian, each offered in its own script.
 ///
+/// Nothing but the three choices. It used to carry a heading and a hint per
+/// script, but each language is already offered in its own script --
+/// "English", "Русский", "فارسی" -- so the choices name themselves, and the
+/// extra lines were read as instructions for a decision that only has three
+/// answers.
+///
 /// Shown when no language is stored, which covers a fresh install and an
 /// update of an install that predates the preference — the same condition on
-/// both platforms. It cannot be dismissed without a choice: the first-run and
-/// chain-intro notices are worded from the answer, and a default nobody picked
-/// would be the wrong one for the user who needs the picker at all.
+/// both platforms. It cannot be dismissed without a choice: the warm-up screen
+/// and the notices that follow are worded from the answer, and a default nobody
+/// picked would be the wrong one for the user who needs the picker at all.
 ///
 /// Built on <see cref="CardForm"/>, which owns the card shape, fill, clip and the
 /// removal of the system frame.
@@ -19,7 +25,7 @@ namespace DeltaTor.App;
 public sealed class LanguageDialog : CardForm
 {
     private const int DialogWidth = 380;
-    private const int ButtonsTop = 98;
+    private const int ButtonsTop = Pad;
 
     private readonly GradientPill _english;
     private readonly GradientPill _russian;
@@ -107,18 +113,7 @@ public sealed class LanguageDialog : CardForm
 
     protected override void PaintCard(Graphics g)
     {
-        var innerW = Width - Pad * 2;
-        Draw(g, "Choose your language", DeltaTorTheme.Title,
-            new Rectangle(Pad, Pad, innerW, 26), DeltaTorTheme.Text);
-
-        // Each hint line in its own direction: the Persian one reads RTL and
-        // the Russian one stays LTR, and the English heading above lets anyone
-        // who reads none of them still recognise the buttons by their scripts.
-        TextRenderer.DrawText(g, "زبان خود را انتخاب کنید", DeltaTorTheme.Small,
-            new Rectangle(Pad, Pad + 30, innerW, 18), DeltaTorTheme.Muted,
-            TextFormatFlags.RightToLeft | TextFormatFlags.Right | TextFormatFlags.NoPadding);
-        TextRenderer.DrawText(g, "Выберите язык", DeltaTorTheme.Small,
-            new Rectangle(Pad, Pad + 49, innerW, 18), DeltaTorTheme.Muted,
-            TextFormatFlags.Left | TextFormatFlags.NoPadding);
+        // Three full-width pills and nothing else: the choices are written in
+        // their own scripts, so they need no heading above them.
     }
 }

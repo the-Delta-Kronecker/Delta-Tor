@@ -454,15 +454,32 @@ private fun MainScreen(
     // warmupRunning: the whole point of the check is that it waits for START, so the
     // screen has to be visible while nothing is running yet.
     var warmupOffered by remember { mutableStateOf(FirstRunWarmup.pending) }
+    // Whether the check was actually started from this screen. Used only to tell
+    // "it has not begun" apart from "it just finished": the latter closes the
+    // screen on its own, so the user lands on the main menu without a second tap.
+    var warmupStarted by remember { mutableStateOf(false) }
     // Skip dismisses the offer too, so it does not reappear on the next
     // recomposition or the next launch of this screen.
     val startWarmup: () -> Unit = {
+        warmupStarted = true
         warmupOffered = true
         onWarmupStart()
     }
     val dismissWarmup: () -> Unit = {
         warmupOffered = false
         onWarmupSkip()
+    }
+    // When the check ends by itself, close its screen and reveal the main menu
+    // underneath, exactly as if the user had dismissed it. A stop or a failure
+    // clears warmupRunning too, and closing on either is right: there is nothing
+    // left for the screen to show, and Connect is the next thing the user wants.
+    LaunchedEffect(state.warmupRunning) {
+        if (state.warmupRunning) {
+            warmupStarted = true
+        } else if (warmupStarted) {
+            warmupOffered = false
+            warmupStarted = false
+        }
     }
 
     val connecting = state.connecting || chain.status == AppState.ChainStatus.CONNECTING
@@ -682,10 +699,13 @@ private fun MainScreen(
 /**
  * The first-run network check, in its own full-screen layer.
  *
- * Says what is happening, shows which attempt it is on with each transport's own
- * percentage, and gets out of the way when it finishes: the layer disappears on
- * warmupRunning going false, the app is idle, and the user starts their own first
- * connection. Nothing is connected on their behalf.
+ * Says why it runs and what it is doing, shows which attempt it is on with each
+ * transport's own percentage, and gets out of the way when it finishes: the layer
+ * disappears the moment warmupRunning goes false, the app is idle on the main
+ * menu, and the user starts their own first connection. Nothing is connected on
+ * their behalf.
+ *
+ * Worded from the language picked at startup (Config.language), like the notices.
  */
 @Composable
 private fun WarmupScreen(
@@ -696,111 +716,122 @@ private fun WarmupScreen(
     onStart: () -> Unit,
     onSkip: () -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DeltaTor.Bg.copy(alpha = 0.98f))
-            .windowInsetsPadding(WindowInsets.systemBars)
+    val strings = warmupStrings(Config.language)
+    val rtl = Config.language == Config.LANGUAGE_FA
+    val spacing = if (rtl) 0.sp else 1.5.sp
+    CompositionLocalProvider(
+        if (rtl) {
+            LocalLayoutDirection provides LayoutDirection.Rtl
+        } else {
+            LocalLayoutDirection provides LayoutDirection.Ltr
+        }
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+                .background(DeltaTor.Bg.copy(alpha = 0.98f))
+                .windowInsetsPadding(WindowInsets.systemBars)
         ) {
-            Text(
-                if (running) "CHECKING YOUR NETWORK" else "FIRST-RUN NETWORK CHECK",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    letterSpacing = 1.5.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = DeltaTor.AccentLight,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(14.dp))
-            Text(
-                if (running) {
-                    "Testing which connections work on your network."
-                } else {
-                    "DeltaTor can test which connections work on your network before " +
-                        "your first real connect."
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = DeltaTor.Text,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                if (running) {
-                    "Each attempt stops at $WARMUP_FULL_PERCENT% \u2014 that is enough to " +
-                        "prove a path works."
-                } else {
-                    "It makes $total short attempts, a few seconds each, then stops. " +
-                        "It will not connect you."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = DeltaTor.Muted,
-                textAlign = TextAlign.Center
-            )
-
-            // Idle: one button, and nothing runs until it is pressed. Starting four
-            // connects on the user's behalf the moment the app opens is not a thing
-            // to do unasked.
-            if (!running) {
-                Spacer(Modifier.height(28.dp))
-                Button(
-                    onClick = onStart,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DeltaTor.Accent,
-                        // Dark on the light accent, matching the filled pill on
-                        // Windows (OnSecondary). The Android theme has no named
-                        // "on accent" colour, so it is written here.
-                        contentColor = Color(0xFF001611)
-                    )
-                ) {
-                    Text(
-                        "START",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            letterSpacing = 1.4.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    )
-                }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    if (running) strings.runningTitle else strings.title,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        letterSpacing = spacing,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = DeltaTor.AccentLight,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    strings.lead,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = DeltaTor.Text,
+                    textAlign = TextAlign.Center
+                )
                 Spacer(Modifier.height(10.dp))
+                Text(
+                    strings.why,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DeltaTor.Muted,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    strings.duration,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DeltaTor.AccentSoft,
+                    textAlign = TextAlign.Center
+                )
+
+                // Idle: one button, and nothing runs until it is pressed. Starting
+                // connects on the user's behalf the moment the app opens is not a
+                // thing to do unasked.
+                if (!running) {
+                    Spacer(Modifier.height(28.dp))
+                    Button(
+                        onClick = onStart,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DeltaTor.Accent,
+                            // Dark on the light accent, matching the filled pill on
+                            // Windows (OnSecondary). The Android theme has no named
+                            // "on accent" colour, so it is written here.
+                            contentColor = Color(0xFF001611)
+                        )
+                    ) {
+                        Text(
+                            strings.start,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                letterSpacing = 1.4.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    TextButton(onClick = onSkip) {
+                        Text(
+                            strings.skip,
+                            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp),
+                            color = DeltaTor.Muted
+                        )
+                    }
+                    return@Column
+                }
+
+                Spacer(Modifier.height(26.dp))
+                Text(
+                    if (round > 0) {
+                        strings.attempt.replace("{round}", "$round").replace("{total}", "$total")
+                    } else {
+                        strings.starting
+                    },
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = DeltaTor.Text
+                )
+                Spacer(Modifier.height(10.dp))
+
+                // One row per transport, each with its own bar. The bar is scaled to
+                // WARMUP_FULL_PERCENT, not 100: these attempts are cut at that point by
+                // design, so a bar drawn against 100 would stop a third of the way and
+                // stay there on every successful attempt, which reads as a failure.
+                transports.entries.take(4).forEach { (name, pct) ->
+                    WarmupTransportRow(name, pct)
+                }
+
+                Spacer(Modifier.height(24.dp))
                 TextButton(onClick = onSkip) {
                     Text(
-                        "SKIP",
+                        strings.skip,
                         style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp),
                         color = DeltaTor.Muted
                     )
                 }
-                return@Column
-            }
-
-            Spacer(Modifier.height(26.dp))
-            Text(
-                if (round > 0) "Attempt $round of $total" else "Starting\u2026",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = DeltaTor.Text
-            )
-            Spacer(Modifier.height(10.dp))
-
-            // One row per transport, each with its own bar. The bar is scaled to
-            // WARMUP_FULL_PERCENT, not 100: these attempts are cut at that point by
-            // design, so a bar drawn against 100 would stop a third of the way and
-            // stay there on every successful attempt, which reads as a failure.
-            transports.entries.take(4).forEach { (name, pct) ->
-                WarmupTransportRow(name, pct)
-            }
-
-            Spacer(Modifier.height(24.dp))
-            TextButton(onClick = onSkip) {
-                Text(
-                    "SKIP",
-                    style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp),
-                    color = DeltaTor.Muted
-                )
             }
         }
     }
@@ -808,6 +839,69 @@ private fun WarmupScreen(
 
 /** The percentage a warm-up bar is filled at: the attempt's own finish line. */
 private const val WARMUP_FULL_PERCENT = 30
+
+/**
+ * Localized copy for [WarmupScreen], one language at a time (Config.language).
+ *
+ * The screen is the first thing a new user reads, so it says three things in
+ * order: that it will make the first real connect faster, that this is why wait
+ * now, and that the whole thing takes about a minute. [attempt] carries
+ * `{round}` / `{total}` markers rather than being assembled here, because the
+ * word order differs between the three languages.
+ */
+private data class WarmupStrings(
+    val title: String,
+    val runningTitle: String,
+    val lead: String,
+    val why: String,
+    val duration: String,
+    val start: String,
+    val skip: String,
+    val attempt: String,
+    val starting: String
+)
+
+private fun warmupStrings(language: String): WarmupStrings = when (language) {
+    Config.LANGUAGE_RU -> WarmupStrings(
+        title = "ПРОВЕРКА СЕТИ",
+        runningTitle = "ПРОВЕРКА СЕТИ",
+        lead = "DeltaTor проверит, какие подключения работают в вашей сети, чтобы потом " +
+            "подключаться быстрее.",
+        why = "Это делается только один раз, при первом запуске. Приложение не будет вас " +
+            "подключать \u2014 после проверки вы подключитесь сами.",
+        duration = "Вся проверка занимает около минуты. Пожалуйста, подождите.",
+        start = "НАЧАТЬ",
+        skip = "ПРОПУСТИТЬ",
+        attempt = "Попытка {round} из {total}",
+        starting = "Запуск\u2026"
+    )
+    Config.LANGUAGE_FA -> WarmupStrings(
+        title = "تست اولیه شبکه",
+        runningTitle = "تست شبکه",
+        lead = "دلتا تور بررسی می‌کند کدام اتصال‌ها روی شبکهٔ شما کار می‌کنند تا اتصال‌های " +
+            "بعدی سریع‌تر برقرار شوند.",
+        why = "این تست فقط یک بار و در اولین اجرا انجام می‌شود. برنامه شما را متصل نمی‌کند؛ " +
+            "پس از پایان تست، خودتان اتصال را اجرا می‌کنید.",
+        duration = "کل تست حدود یک دقیقه طول می‌کشد، لطفاً صبور باشید.",
+        start = "شروع",
+        skip = "رد کردن",
+        attempt = "تلاش {round} از {total}",
+        starting = "شروع\u2026"
+    )
+    else -> WarmupStrings(
+        title = "FIRST-RUN NETWORK CHECK",
+        runningTitle = "CHECKING YOUR NETWORK",
+        lead = "DeltaTor checks which connections work on your network, so your first " +
+            "real connect is faster.",
+        why = "This runs once, on first launch. It will not connect you \u2014 you start " +
+            "the connection yourself when it is done.",
+        duration = "The whole check takes about a minute. Please be patient.",
+        start = "START",
+        skip = "SKIP",
+        attempt = "Attempt {round} of {total}",
+        starting = "Starting\u2026"
+    )
+}
 
 @Composable
 private fun WarmupTransportRow(name: String, pct: Int) {
@@ -917,11 +1011,15 @@ private const val EXIT_PICKER_TOP = 25
  * The language picker: the first thing a fresh install and an update of an
  * older install both see, because neither has a stored language.
  *
- * It cannot be dismissed without a choice and has no close action: the two
- * notices that follow are written in the language picked here, and a default
- * nobody picked would be the wrong answer for the user who needs the picker
- * in the first place. Each language is offered in its own script, so the
- * choice is legible before the UI has a language at all.
+ * Nothing but the three choices. It used to carry a heading and a hint per
+ * script, but each language is already offered in its own script -- "English",
+ * "Русский", "فارسی" -- so the choices name themselves, and the extra lines were
+ * read as instructions for a decision that only has three answers.
+ *
+ * It cannot be dismissed without a choice and has no close action: the warm-up
+ * screen and the notices that follow are worded from the answer, and a default
+ * nobody picked would be the wrong answer for the user who needs the picker in
+ * the first place.
  */
 @Composable
 private fun LanguagePickerDialog(onPick: (String) -> Unit) {
@@ -943,34 +1041,6 @@ private fun LanguagePickerDialog(onPick: (String) -> Unit) {
                 .border(1.dp, DeltaTor.BorderLight, RoundedCornerShape(22.dp))
                 .padding(horizontal = 20.dp, vertical = 20.dp)
         ) {
-            Text(
-                "Choose your language",
-                modifier = Modifier.fillMaxWidth(),
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                color = DeltaTor.Text
-            )
-            Spacer(Modifier.height(6.dp))
-            // One line per script, each in its own direction: the Persian line
-            // would lay out left-to-right inside the dialog's LTR column, and
-            // the Russian line is only here so nobody has to recognise the
-            // English heading to find their own language.
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                Text(
-                    "زبان خود را انتخاب کنید",
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Start,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = DeltaTor.Muted
-                )
-            }
-            Text(
-                "Выберите язык",
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Start,
-                style = MaterialTheme.typography.bodyMedium,
-                color = DeltaTor.Muted
-            )
-            Spacer(Modifier.height(18.dp))
             NoticeButton(label = "English", primary = false) {
                 onPick(Config.LANGUAGE_EN)
             }
@@ -1224,8 +1294,7 @@ private fun UpdateAvailableDialog(
     }
 }
 
-/** Localized copy for [SendLogDialog], one language at a time (Config.language). */
-private data class LogReportStrings(
+/** Localized copy for [SendLogDialog], one language at a time (Config.language). */private data class LogReportStrings(
     val title: String,
     val body: String,
     val hint: String,

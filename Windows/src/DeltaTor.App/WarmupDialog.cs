@@ -6,16 +6,19 @@ namespace DeltaTor.App;
 /// <summary>
 /// The first-run network check, in its own window.
 ///
-/// Deliberately not drawn on the main screen's ring. The check connects four times
-/// in a row on purpose, so showing it where a connect normally lives made it look
-/// like one connection that kept failing and restarting - the ring said
-/// CONNECTING, then went back to 0%, four times.
+/// Deliberately not drawn on the main screen's ring. The check connects several
+/// times in a row on purpose, so showing it where a connect normally lives made
+/// it look like one connection that kept failing and restarting - the ring said
+/// CONNECTING, then went back to 0%, again and again.
 ///
 /// It opens idle and waits: nothing is started until the user presses START. Then
 /// it shows one bar per transport, each filling against
 /// <see cref="FirstRunWarmup.StopPercent"/> rather than 100% - a bar that filled to
 /// 30% and stopped there would look broken, and 30% is the finish line for these
 /// attempts, not a threshold to cross.
+///
+/// Everything it says comes from <see cref="WarmupStrings"/> in the language
+/// picked at startup, so the check explains itself in the language the user chose.
 ///
 /// It closes itself when the check finishes, leaving the app idle: the user then
 /// starts their own first connection. Nobody is connected on their behalf.
@@ -32,6 +35,9 @@ public sealed class WarmupDialog : CardForm
 
     /// <summary>The percentage a bar is drawn against: reaching it fills the bar.</summary>
     private static readonly int FullAt = FirstRunWarmup.StopPercent;
+
+    /// <summary>The copy for the language picked at startup.</summary>
+    private static WarmupStrings S => WarmupStrings.For(Config.Language);
 
     private bool _started;
     private int _round;
@@ -51,7 +57,7 @@ public sealed class WarmupDialog : CardForm
         {
             Filled = true,
             Radius = 13,
-            Label = "START",
+            Label = S.Start,
             ShowBorder = false
         };
         Controls.Add(_start);
@@ -61,7 +67,7 @@ public sealed class WarmupDialog : CardForm
         {
             Filled = false,
             Radius = 13,
-            Label = "SKIP",
+            Label = S.Skip,
             ShowBorder = true
         };
         Controls.Add(_skip);
@@ -172,20 +178,14 @@ public sealed class WarmupDialog : CardForm
     /// <summary>
     /// What the window says, once. Short lines rather than one paragraph: this is
     /// the first thing a new user reads, and a wall of text reads as a warning.
+    ///
+    /// Worded from the language picked at startup (<see cref="Config.Language"/>),
+    /// like the notices, so the check is explained in the language the user chose
+    /// rather than in English by default.
     /// </summary>
     private string[] BodyLines() => _started
-        ? new[]
-        {
-            "Testing which connections work on your network.",
-            $"Each attempt stops at {FullAt}% - that is enough to prove a path works."
-        }
-        : new[]
-        {
-            "DeltaTor can test which connections work on your network before your",
-            "first real connect.",
-            $"It makes {_total} short attempts, a few seconds each, then stops. It will",
-            "not connect you."
-        };
+        ? new[] { S.RunningLead, S.RunningWhy }
+        : new[] { S.Lead, S.Why };
 
     protected override void PaintCard(Graphics g)
     {
@@ -200,16 +200,19 @@ public sealed class WarmupDialog : CardForm
             box.X + (IconBox - 16) / 2f, box.Y + (IconBox - 16) / 2f, 16f, 16f),
             DeltaTorTheme.AccentLight);
 
+        var rtl = Config.Language == Config.LanguagePersian;
         using (var titleFont = new Font(
             DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold))
         using (var brush = new SolidBrush(DeltaTorTheme.AccentLight))
         {
-            DrawUtil.DrawSpaced(g, _started ? "CHECKING YOUR NETWORK" : "FIRST-RUN NETWORK CHECK",
+            DrawUtil.DrawSpaced(g, _started ? S.RunningTitle : S.Title,
                 titleFont, brush, box.Right + 12f, box.Y + 9f, innerW - IconBox - 12f, 1.5f);
         }
 
         using (var body = new Font(
             DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Regular))
+        using (var small = new Font(
+            DeltaTorTheme.FontFamilyName, DeltaTorTheme.SmallPt, FontStyle.Regular))
         {
             var lift = (float)_textTop;
             foreach (var line in BodyLines())
@@ -220,6 +223,13 @@ public sealed class WarmupDialog : CardForm
                     DeltaTorTheme.Muted);
                 lift += size.Height + 4f;
             }
+
+            // The promise the dialog leads with: the check itself is the reason
+            // the first real connect is fast, and it costs about a minute.
+            var durationSize = Measure(S.Duration, small, innerW);
+            Draw(g, S.Duration, small,
+                new Rectangle(Pad, (int)lift + 4, innerW, (int)MathF.Ceiling(durationSize.Height)),
+                DeltaTorTheme.AccentSoft);
         }
 
         if (!_started) return;
@@ -231,8 +241,10 @@ public sealed class WarmupDialog : CardForm
             DeltaTorTheme.FontFamilyName, DeltaTorTheme.SmallPt, FontStyle.Regular))
         {
             var y = _rowsTop - RowHeight + 6;
-            var label = _round > 0 ? $"Attempt {_round} of {_total}" : "Starting\u2026";
-            Draw(g, label, rowFont, new Rectangle(Pad, y, innerW, RowHeight), DeltaTorTheme.Text);
+            var label = _round > 0
+                ? S.Attempt.Replace("{round}", _round.ToString()).Replace("{total}", _total.ToString())
+                : S.Starting;
+            Draw(g, label, rowFont, new Rectangle(Pad, y, innerW, RowHeight), DeltaTorTheme.Text, rtl);
 
             var ry = _rowsTop + 4;
             var rows = _transports.Count > 0

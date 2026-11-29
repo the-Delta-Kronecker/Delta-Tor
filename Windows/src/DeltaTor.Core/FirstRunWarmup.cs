@@ -9,11 +9,16 @@ namespace DeltaTor.Core;
 /// A fresh install starts with nothing proven, so its first connect grinds
 /// through whatever the collector published that day, and every bridge that
 /// fails on the way costs the same timeout again on the next attempt. The check
-/// races the normal plan <see cref="Rounds"/> times in a row, stopping each
-/// round as soon as a bridge has actually proven itself, and keeps whatever the
+/// races a small plan <see cref="Rounds"/> times in a row, stopping each round
+/// as soon as a bridge has actually proven itself, and keeps whatever the
 /// runners learned (the race banks every bridge descriptor it saw, on every way
 /// out -- see ParallelTorManager.Race's finally). The connect the user waits
 /// for then starts with those bridges in front of the list.
+///
+/// Two rounds, three cores each, and a 30-second cap per round: about a minute
+/// end to end, which is what the dialog tells the user to expect. The plan is
+/// fixed rather than the user's own mode -- vanilla, obfs4 and webtunnel are the
+/// three transports every install can race, and each one seeds its own pool.
 ///
 /// First run only, and the decision is frozen once, at launch, from
 /// <see cref="Config.FirstRunNoticeShown"/>: a fresh install has not shown the
@@ -27,7 +32,23 @@ public static class FirstRunWarmup
     private const string TAG = "FirstRunWarmup";
 
     /// <summary>How many times the plan is raced before the user's own connect.</summary>
-    public const int Rounds = 4;
+    public const int Rounds = 2;
+
+    /// <summary>
+    /// The three transports every round races, side by side.
+    ///
+    /// The same trio <see cref="ParallelTorManager.TransportCombined"/> is built
+    /// from, chosen because they are the transports a fresh install can always
+    /// fetch and each seeds a separate pool. The check runs the plan itself, not
+    /// the memory twins and not the user's own mode: it is here to prove paths,
+    /// not to reproduce the connect they will start afterwards.
+    /// </summary>
+    public static readonly IReadOnlyList<string> Transports = new[]
+    {
+        ParallelTorManager.TransportVanilla,
+        ParallelTorManager.TransportObfs4,
+        ParallelTorManager.TransportWebtunnel
+    };
 
     /// <summary>
     /// Where a round stops: as soon as the race reaches this percentage, the round
@@ -51,11 +72,12 @@ public static class FirstRunWarmup
     private const long ProofGraceMs = 4_000L;
 
     /// <summary>
-    /// The backstop for a round that never reaches the stop percentage at all. A
-    /// plan that is stuck below it for this long is not going to get there, and
-    /// four such rounds would add up to a wait the user would call hung.
+    /// The hard cap on a round. Whatever the plan has done by then, it is stopped:
+    /// a round that has not reached the stop point in this long is not going to, and
+    /// the dialog promised roughly a minute for the whole check. Two rounds at this
+    /// cap is exactly that minute.
     /// </summary>
-    private const long RoundTimeoutMs = 60_000L;
+    private const long RoundTimeoutMs = 30_000L;
 
     /// <summary>
     /// The other backstop: a round that is climbing but has not proved anything and
@@ -131,10 +153,6 @@ public static class FirstRunWarmup
     public static bool Run(
         int basePort,
         int sessionId,
-        string transportMode,
-        string customBridges,
-        IReadOnlySet<string> autoTransports,
-        bool runMemory,
         Action<int, int, IReadOnlyDictionary<string, int>> onRoundProgress)
     {
         // A skip from a previous run must not cut this one before it starts.
@@ -156,10 +174,13 @@ public static class FirstRunWarmup
                 ParallelTorManager.Race(
                     basePort,
                     sessionId,
-                    transportMode,
-                    customBridges,
-                    autoTransports,
-                    runMemory,
+                    ParallelTorManager.TransportAuto,
+                    customBridges: "",
+                    autoTransports: Transports.ToHashSet(StringComparer.Ordinal),
+                    // The check races the plan itself and nothing else: the memory
+                    // twins are what the real connect uses, and each round already
+                    // banks whatever it proves into the pools.
+                    runMemory: false,
                     onProgress: snapshot =>
                     {
                         var progress = snapshot.ToDictionary(

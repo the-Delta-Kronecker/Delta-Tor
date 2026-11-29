@@ -180,7 +180,7 @@ public sealed class MainForm : Form
     /// <summary>
     /// Offer the first-run network check, once this install is due one.
     ///
-    /// The dialog opens idle and the user presses START: the check makes four
+    /// The dialog opens idle and the user presses START: the check makes a few
     /// connects, and starting that without being asked the moment the app opens is
     /// not something to do on someone's behalf. The window is a view of the check
     /// and the button is what starts it, so the two cannot disagree about whether
