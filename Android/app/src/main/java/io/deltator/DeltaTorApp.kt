@@ -166,19 +166,16 @@ object Config {
     /**
      * Which transport a fresh install connects with.
      *
-     * Combined-Bridge, which is every cached list in one runner: vanilla, obfs4 and
-     * webtunnel at the same time. Not auto, because auto is not a safe first
-     * impression -- it races the same lists plus snowflake, and on the censored
-     * networks this app exists for snowflake is the one that most often cannot be
-     * reached at all, so it sits there for the whole connect contributing nothing.
-     * And not a single list either: picking one transport means betting the first
-     * connect on that one being open, while combined races the three and takes
-     * whichever gets there first.
+     * Auto. It races whatever the user has ticked in auto settings, falling back
+     * to the full set when nothing is stored, and it is the mode whose racers the
+     * rest of the app already assumes: the first-run check seeds the same pools,
+     * and a fallback into auto costs nothing because a failure races beside the
+     * others rather than being the whole connect.
      *
      * Only the fallback moves. An install that already has a stored choice keeps
      * it, because nobody wants a preference they set silently rewritten.
      */
-    const val DEFAULT_TRANSPORT_MODE = "combined"
+    const val DEFAULT_TRANSPORT_MODE = "auto"
 
     var transportMode: String
         // "auto","vanilla","obfs4","webtunnel","snowflake","direct","custom"

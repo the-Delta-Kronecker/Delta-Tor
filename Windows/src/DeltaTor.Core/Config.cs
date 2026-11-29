@@ -18,12 +18,12 @@ public static class Config
     public const int DefaultProxyPort = 9050;
 
     /// <summary>
-    /// Which transport a fresh install connects with: Combined-Bridge is every
-    /// cached list in one runner (vanilla + obfs4 + webtunnel at the same time).
-    /// Not auto (snowflake usually contributes nothing at start), not a single
-    /// list (betting the first connect on one transport).
+    /// Which transport a fresh install connects with: auto. It races whatever the
+    /// user has ticked in auto settings, falling back to the full set when nothing
+    /// is stored, and it is the mode whose racers the rest of the app already
+    /// assumes (the first-run check seeds the same pools).
     /// </summary>
-    public const string DefaultTransportMode = "combined";
+    public const string DefaultTransportMode = "auto";
 
     /// <summary>Which transports take part in auto mode. The memory runner is not listed.</summary>
     public static readonly IReadOnlyList<string> AutoTransportChoices =
