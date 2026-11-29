@@ -220,8 +220,31 @@ class TorRunner(
      * A free loopback port for the control listener. ServerSocket(0) picks one
      * from the ephemeral range; the small re-bind race is acceptable here and a
      * runner that wins only ever needs it after its own bootstrap.
+     *
+     * Guarded and de-duplicated, because three copies of the check now start at
+     * the same instant: bind-then-close can otherwise hand the same ephemeral
+     * port to two runners before either has bound it for real, and the second
+     * Tor then dies on "could not bind listening socket". Ports handed out
+     * recently are remembered and skipped, which is enough -- the holder binds
+     * within the same startup and the OS will not reuse a live listening port.
      */
-    private fun freeEphemeralPort(): Int = java.net.ServerSocket(0).use { it.localPort }
+    private fun freeEphemeralPort(): Int {
+        synchronized(recentlyHandedPorts) {
+            repeat(20) {
+                val port = java.net.ServerSocket(0).use { it.localPort }
+                if (recentlyHandedPorts.add(port)) {
+                    if (recentlyHandedPorts.size > 256) {
+                        // Bounded: the window only needs to cover one startup.
+                        val oldest = recentlyHandedPorts.first()
+                        recentlyHandedPorts.remove(oldest)
+                    }
+                    return port
+                }
+            }
+            // Vanishingly unlikely: fall back to a plain pick rather than fail.
+            return java.net.ServerSocket(0).use { it.localPort }
+        }
+    }
 
     // Ring buffer of this runner's own log lines, so a dead process can be
     // explained after the fact (Tor's own words, not a generic "process exited").
@@ -867,5 +890,12 @@ class TorRunner(
         private const val DNSTT_PREFIX = "dnstt"
         private val WHITESPACE = Regex("\\s+")
         private val PLUGGABLE_TRANSPORTS = setOf("obfs4", "webtunnel", "snowflake", "meek_lite", "meek")
+
+        /**
+         * Ephemeral ports handed out lately, so two runners starting in the same
+         * instant cannot be given the same one. Shared across all runners on
+         * purpose: the collision is between runners, not within one.
+         */
+        private val recentlyHandedPorts = LinkedHashSet<Int>()
     }
 }

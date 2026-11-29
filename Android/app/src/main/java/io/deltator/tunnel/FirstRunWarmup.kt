@@ -150,7 +150,12 @@ object FirstRunWarmup {
             val round = roundsDone + 1
             var proved = false
             var allAtStopAt = 0L
-            val startedAt = System.currentTimeMillis()
+            // Set on the first progress tick, not before race(): race() spends time
+            // launching three Tor cores and their lyrebirds before it reports
+            // anything, and a cap counted from before that would expire during
+            // startup and cut the round the instant it began -- which is what made
+            // only the first copy ever appear to run.
+            var racingSince = 0L
             try {
                 ParallelTorManager.race(
                     context = context,
@@ -178,6 +183,7 @@ object FirstRunWarmup {
                     onRoundProgress(round, ROUNDS, progress)
 
                     val now = System.currentTimeMillis()
+                    if (racingSince == 0L) racingSince = now
 
                     // The round waits for *every* live transport, not the first:
                     // each one seeds its own pool, so a round cut when the quickest
@@ -189,7 +195,7 @@ object FirstRunWarmup {
                     if (allAtStop && allAtStopAt == 0L) allAtStopAt = now
 
                     val pastGrace = allAtStopAt != 0L && now - allAtStopAt >= PROOF_GRACE_MS
-                    val forced = now - startedAt >= ROUND_TIMEOUT_MS
+                    val forced = now - racingSince >= ROUND_TIMEOUT_MS
                     if ((allAtStop && proved) || pastGrace || forced) {
                         // Tear the runners down here rather than waiting for the
                         // race to notice: stopAll bumps the generation, so the

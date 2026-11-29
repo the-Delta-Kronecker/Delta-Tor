@@ -373,15 +373,47 @@ public sealed partial class TorRunner
     /// A free loopback port for the control listener. Port 0 picks one from the
     /// ephemeral range; the small re-bind race is acceptable here and a runner
     /// that wins only ever needs it after its own bootstrap.
+    ///
+    /// Guarded and de-duplicated, because three copies of the check now start at
+    /// the same instant: bind-then-close can otherwise hand the same ephemeral
+    /// port to two runners before either has bound it for real, and the second
+    /// Tor then dies on "could not bind listening socket". Ports handed out
+    /// recently are remembered and skipped, which is enough -- the holder binds
+    /// within the same startup and the OS will not reuse a live listening port.
     /// </summary>
     private static int FreeEphemeralPort()
     {
-        var l = new TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
+        lock (RecentlyHandedPorts)
+        {
+            for (var attempt = 0; attempt < 20; attempt++)
+            {
+                var l = new TcpListener(IPAddress.Loopback, 0);
+                l.Start();
+                var port = ((IPEndPoint)l.LocalEndpoint).Port;
+                l.Stop();
+                if (RecentlyHandedPorts.Add(port))
+                {
+                    // Bounded: the window only needs to cover one startup.
+                    if (RecentlyHandedPorts.Count > 256)
+                        RecentlyHandedPorts.Remove(RecentlyHandedPorts.First());
+                    return port;
+                }
+            }
+            // Vanishingly unlikely: fall back to a plain pick rather than fail.
+            var fallback = new TcpListener(IPAddress.Loopback, 0);
+            fallback.Start();
+            var p = ((IPEndPoint)fallback.LocalEndpoint).Port;
+            fallback.Stop();
+            return p;
+        }
     }
+
+    /// <summary>
+    /// Ephemeral ports handed out lately, so two runners starting in the same
+    /// instant cannot be given the same one. Shared across all runners on
+    /// purpose: the collision is between runners, not within one.
+    /// </summary>
+    private static readonly HashSet<int> RecentlyHandedPorts = new();
 
     // Ring buffer of this runner's own log lines, so a dead process can be
     // explained after the fact (Tor's own words, not a generic "process exited").

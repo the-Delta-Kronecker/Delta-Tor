@@ -276,7 +276,8 @@ public static partial class ParallelTorManager
 
         var gen = BeginRunners();
 
-        foreach (var (name, bridgeLines) in preparedPlans)
+        // One runner's start, so the sequential and parallel paths cannot drift apart.
+        void StartRunner(string name, string bridgeLines)
         {
             var runner = new TorRunner(name, portsForPlans[name], bridgeLines);
             lock (RunnersLock)
@@ -301,6 +302,26 @@ public static partial class ParallelTorManager
             {
                 AppLog.Transport(sessionId, name, 'I', TAG, "tor + transport started");
             }
+        }
+
+        if (copies > 1)
+        {
+            // The copies are meant to bootstrap together, so they have to *start*
+            // together. Starting them one after another serialises the part that is
+            // slowest -- each Start() waits for its lyrebird to register -- and by
+            // the time the second copy had its Tor process up the first was already
+            // racing ahead; the check then read that as two failures. Started in
+            // parallel, all of them are live within one transport-startup and
+            // bootstrap as the side-by-side race they are.
+            var starters = preparedPlans
+                .Select(p => new Thread(() => StartRunner(p.Key, p.Value)) { IsBackground = true })
+                .ToList();
+            starters.ForEach(t => t.Start());
+            starters.ForEach(t => t.Join());
+        }
+        else
+        {
+            foreach (var (name, bridgeLines) in preparedPlans) StartRunner(name, bridgeLines);
         }
 
         // Runners already proven in an earlier poll, so two runners finishing

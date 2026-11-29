@@ -514,7 +514,9 @@ object ParallelTorManager {
 
         val gen = beginRunners()
 
-        preparedPlans.forEach { (name, bridgeLines) ->
+        // One runner's start, so the sequential and parallel paths below cannot
+        // drift apart.
+        fun startRunner(name: String, bridgeLines: String) {
             val runner = TorRunner(
                 context,
                 name,
@@ -534,6 +536,23 @@ object ParallelTorManager {
             } else {
                 Log.transport(sessionId, name, 'I', TAG, "tor + transport started")
             }
+        }
+
+        if (copies > 1) {
+            // The copies are meant to bootstrap together, so they have to *start*
+            // together. Starting them one after another serialises the part that is
+            // slowest -- each start() waits up to ten seconds for lyrebird's
+            // CMETHODS DONE -- and by the time the second copy had its Tor process
+            // up the first was already racing ahead; the check then read that as two
+            // failures. Started in parallel, all three are live within one
+            // transport-startup and bootstrap as the side-by-side race they are.
+            val starters = preparedPlans.map { (name, bridgeLines) ->
+                Thread({ startRunner(name, bridgeLines) }, "race-start-$name")
+                    .also { it.start() }
+            }
+            starters.forEach { it.join() }
+        } else {
+            preparedPlans.forEach { (name, bridgeLines) -> startRunner(name, bridgeLines) }
         }
 
         // Runners already proven in an earlier poll, so two runners finishing in

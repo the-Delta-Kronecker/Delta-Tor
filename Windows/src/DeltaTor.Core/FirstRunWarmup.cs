@@ -166,7 +166,12 @@ public static class FirstRunWarmup
             var round = RoundsDone + 1;
             var proved = false;
             var allAtStopAt = 0L;   // tick when every live transport last hit StopPercent
-            var startedAt = Environment.TickCount64;
+            // Set on the first progress tick, not before Race(): Race() spends time
+            // launching three Tor cores and their lyrebirds before it reports
+            // anything, and a cap counted from before that would expire during
+            // startup and cut the round the instant it began -- which is what made
+            // only the first copy ever appear to run.
+            var racingSince = 0L;
             try
             {
                 ParallelTorManager.Race(
@@ -197,6 +202,7 @@ public static class FirstRunWarmup
                         if (_cancelled) throw new Cancelled();
 
                         var now = Environment.TickCount64;
+                        if (racingSince == 0) racingSince = now;
 
                         // The round waits for *every* live transport, not the first:
                         // each one seeds its own pool, so a round cut when the
@@ -208,7 +214,7 @@ public static class FirstRunWarmup
                         if (allAtStop && allAtStopAt == 0) allAtStopAt = now;
 
                         var pastGrace = allAtStopAt != 0 && now - allAtStopAt >= ProofGraceMs;
-                        var forced = now - startedAt >= RoundTimeoutMs;
+                        var forced = now - racingSince >= RoundTimeoutMs;
                         if ((allAtStop && proved) || pastGrace || forced)
                         {
                             ParallelTorManager.StopAll();
