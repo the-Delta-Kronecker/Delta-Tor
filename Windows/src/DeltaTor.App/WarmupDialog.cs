@@ -26,7 +26,6 @@ namespace DeltaTor.App;
 public sealed class WarmupDialog : CardForm
 {
     private readonly GradientPill _start;
-    private readonly GradientPill _skip;
 
     private const int DialogWidth = 440;
     private const int BarHeight = 6;
@@ -63,26 +62,10 @@ public sealed class WarmupDialog : CardForm
         Controls.Add(_start);
         _start.Clicked += (_, _) => Begin();
 
-        _skip = new GradientPill
-        {
-            Filled = false,
-            Radius = 13,
-            Label = S.Skip,
-            ShowBorder = true
-        };
-        Controls.Add(_skip);
-        // Skipping stops the check, not just this window: closing the view while the
-        // runners kept racing would leave four Tor cores up with nothing on screen
-        // explaining them. Rounds already run keep whatever they banked.
-        _skip.Clicked += (_, _) =>
-        {
-            BridgeRace.CancelFirstRunWarmup();
-            Close();
-        };
-
-        // Idle until the user asks for it.
+        // Idle until the user asks for it. One button only: the check is bounded
+        // by its own per-round cap and closes itself when it ends, so a SKIP next
+        // to START bought nothing but a half-seeded pool.
         _start.Visible = true;
-        _skip.Visible = false;
 
         AppState.Changed += OnStateChanged;
         Rebuild();
@@ -94,7 +77,6 @@ public sealed class WarmupDialog : CardForm
         if (_started) return;
         _started = true;
         _start.Visible = false;
-        _skip.Visible = true;
         _ = BridgeRace.RunFirstRunWarmupAsync();
         Layout();
         Invalidate();
@@ -171,7 +153,6 @@ public sealed class WarmupDialog : CardForm
     {
         MeasureText(DialogWidth);
         PlaceFull(_start, _buttonsTop, DialogWidth);
-        PlaceFull(_skip, _buttonsTop, DialogWidth);
         FinishLayout(DialogWidth, _buttonsTop + ButtonHeight);
     }
 
@@ -306,6 +287,11 @@ public sealed class WarmupDialog : CardForm
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         AppState.Changed -= OnStateChanged;
+        // The window going away while the check still runs (Alt+F4, the taskbar,
+        // anything that closes it without the button) must not leave three cores
+        // racing with nothing on screen explaining them. Cancelling stops the
+        // check; whatever rounds already ran keep what they banked.
+        if (_started && AppState.State.WarmupRunning) BridgeRace.CancelFirstRunWarmup();
         base.OnFormClosed(e);
     }
 }

@@ -199,7 +199,6 @@ class MainActivity : ComponentActivity() {
                 DeltaTorScreen(
                     language = pickedLanguage,
                     onWarmupStart = { startWarmup() },
-                    onWarmupSkip = { sendAction(TorVpnService.ACTION_WARMUP_CANCEL) },
                     onPrimary = {
                         val s = AppState.state.value
                         // A chain in flight owns the ring: pressing it ends the
@@ -368,8 +367,7 @@ fun DeltaTorScreen(
     onDisconnect: () -> Unit,
     onChainPick: (host: String, port: Int) -> Unit,
     onUpdateBridges: () -> Unit,
-    onWarmupStart: () -> Unit,
-    onWarmupSkip: () -> Unit
+    onWarmupStart: () -> Unit
 ) {
     var screen by remember { mutableStateOf(Screen.Main) }
 
@@ -397,8 +395,7 @@ fun DeltaTorScreen(
                         onUpdateBridges = onUpdateBridges,
                         onOpenLog = goLog,
                         onOpenSplitTunnel = goSplit,
-                        onWarmupStart = onWarmupStart,
-                        onWarmupSkip = onWarmupSkip
+                        onWarmupStart = onWarmupStart
                     )
             Screen.Log -> LogScreen(onBack = goMain)
             Screen.SplitTunnel -> SplitTunnelScreen(onBack = goMain)
@@ -433,8 +430,7 @@ private fun MainScreen(
     onUpdateBridges: () -> Unit,
     onOpenLog: () -> Unit,
     onOpenSplitTunnel: () -> Unit,
-    onWarmupStart: () -> Unit,
-    onWarmupSkip: () -> Unit
+    onWarmupStart: () -> Unit
 ) {
     val state by AppState.state.collectAsStateWithLifecycle()
     val release by AppState.releaseState.collectAsStateWithLifecycle()
@@ -461,29 +457,23 @@ private fun MainScreen(
     }
 
     // The first-run check is offered once, from the moment the screen appears, and
-    // stays offered until the user starts it or skips it. It is not tied to
-    // warmupRunning: the whole point of the check is that it waits for START, so the
-    // screen has to be visible while nothing is running yet.
+    // stays offered until the user starts it. It is not tied to warmupRunning: the
+    // whole point of the check is that it waits for START, so the screen has to be
+    // visible while nothing is running yet.
     var warmupOffered by remember { mutableStateOf(FirstRunWarmup.pending) }
     // Whether the check was actually started from this screen. Used only to tell
     // "it has not begun" apart from "it just finished": the latter closes the
     // screen on its own, so the user lands on the main menu without a second tap.
     var warmupStarted by remember { mutableStateOf(false) }
-    // Skip dismisses the offer too, so it does not reappear on the next
-    // recomposition or the next launch of this screen.
     val startWarmup: () -> Unit = {
         warmupStarted = true
         warmupOffered = true
         onWarmupStart()
     }
-    val dismissWarmup: () -> Unit = {
-        warmupOffered = false
-        onWarmupSkip()
-    }
-    // When the check ends by itself, close its screen and reveal the main menu
-    // underneath, exactly as if the user had dismissed it. A stop or a failure
-    // clears warmupRunning too, and closing on either is right: there is nothing
-    // left for the screen to show, and Connect is the next thing the user wants.
+    // When the check ends, close its screen and reveal the main menu underneath.
+    // A stop or a failure clears warmupRunning too, and closing on either is
+    // right: there is nothing left for the screen to show, and Connect is the next
+    // thing the user wants.
     LaunchedEffect(state.warmupRunning) {
         if (state.warmupRunning) {
             warmupStarted = true
@@ -720,8 +710,7 @@ private fun MainScreen(
                     total = if (state.warmupTotal > 0) state.warmupTotal
                         else FirstRunWarmup.ROUNDS,
                     transports = state.transports,
-                    onStart = startWarmup,
-                    onSkip = dismissWarmup
+                    onStart = startWarmup
                 )
             }
         }
@@ -746,8 +735,7 @@ private fun WarmupScreen(
     round: Int,
     total: Int,
     transports: Map<String, Int>,
-    onStart: () -> Unit,
-    onSkip: () -> Unit
+    onStart: () -> Unit
 ) {
     val strings = warmupStrings(language)
     val rtl = language == Config.LANGUAGE_FA
@@ -806,6 +794,10 @@ private fun WarmupScreen(
                 // Idle: one button, and nothing runs until it is pressed. Starting
                 // connects on the user's behalf the moment the app opens is not a
                 // thing to do unasked.
+                //
+                // One button only. There used to be a SKIP under it, but the check
+                // is bounded by its own per-round cap and closes itself when it
+                // ends, so skipping bought nothing except a half-seeded pool.
                 if (!running) {
                     Spacer(Modifier.height(28.dp))
                     Button(
@@ -824,14 +816,6 @@ private fun WarmupScreen(
                                 letterSpacing = 1.4.sp,
                                 fontWeight = FontWeight.Bold
                             )
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    TextButton(onClick = onSkip) {
-                        Text(
-                            strings.skip,
-                            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp),
-                            color = DeltaTor.Muted
                         )
                     }
                     return@Column
@@ -855,15 +839,6 @@ private fun WarmupScreen(
                 // stay there on every successful attempt, which reads as a failure.
                 transports.entries.take(4).forEach { (name, pct) ->
                     WarmupTransportRow(name, pct)
-                }
-
-                Spacer(Modifier.height(24.dp))
-                TextButton(onClick = onSkip) {
-                    Text(
-                        strings.skip,
-                        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp),
-                        color = DeltaTor.Muted
-                    )
                 }
             }
         }
@@ -889,7 +864,6 @@ private data class WarmupStrings(
     val why: String,
     val duration: String,
     val start: String,
-    val skip: String,
     val attempt: String,
     val starting: String
 )
@@ -904,7 +878,6 @@ private fun warmupStrings(language: String): WarmupStrings = when (language) {
             "подключать \u2014 после проверки вы подключитесь сами.",
         duration = "Вся проверка занимает около минуты. Пожалуйста, подождите.",
         start = "НАЧАТЬ",
-        skip = "ПРОПУСТИТЬ",
         attempt = "Попытка {round} из {total}",
         starting = "Запуск\u2026"
     )
@@ -917,7 +890,6 @@ private fun warmupStrings(language: String): WarmupStrings = when (language) {
             "پس از پایان تست، خودتان اتصال را اجرا می‌کنید.",
         duration = "کل تست حدود یک دقیقه طول می‌کشد، لطفاً صبور باشید.",
         start = "شروع",
-        skip = "رد کردن",
         attempt = "تلاش {round} از {total}",
         starting = "شروع\u2026"
     )
@@ -930,7 +902,6 @@ private fun warmupStrings(language: String): WarmupStrings = when (language) {
             "the connection yourself when it is done.",
         duration = "The whole check takes about a minute. Please be patient.",
         start = "START",
-        skip = "SKIP",
         attempt = "Attempt {round} of {total}",
         starting = "Starting\u2026"
     )
