@@ -180,16 +180,24 @@ class MainActivity : ComponentActivity() {
                 // Read once per composition: picking a language flips this and
                 // retires the picker without waiting for an activity restart.
                 var languageChosen by remember { mutableStateOf(Config.languageChosen) }
+                // The picked language held as Compose state, not read from Config
+                // wherever it is used. Config is not observable, so a child that
+                // read it directly could be skipped by Compose when only the
+                // language changed -- which is exactly how the check screen kept
+                // rendering in English after the user picked Persian.
+                var pickedLanguage by remember { mutableStateOf(Config.language) }
                 if (!languageChosen) {
                     LanguagePickerDialog(
                         onPick = { code ->
                             Config.language = code
+                            pickedLanguage = code
                             languageChosen = true
                             showStartupNotices()
                         }
                     )
                 }
                 DeltaTorScreen(
+                    language = pickedLanguage,
                     onWarmupStart = { startWarmup() },
                     onWarmupSkip = { sendAction(TorVpnService.ACTION_WARMUP_CANCEL) },
                     onPrimary = {
@@ -354,6 +362,7 @@ private enum class Screen { Main, Log, SplitTunnel }
 
 @Composable
 fun DeltaTorScreen(
+    language: String,
     onPrimary: () -> Unit,
     onStopVpn: () -> Unit,
     onDisconnect: () -> Unit,
@@ -380,6 +389,7 @@ fun DeltaTorScreen(
     Crossfade(targetState = screen, label = "screen") { s ->
         when (s) {
                     Screen.Main -> MainScreen(
+                        language = language,
                         onPrimary = onPrimary,
                         onStopVpn = onStopVpn,
                         onDisconnect = onDisconnect,
@@ -415,6 +425,7 @@ fun DeltaTorScreen(
 
 @Composable
 private fun MainScreen(
+    language: String,
     onPrimary: () -> Unit,
     onStopVpn: () -> Unit,
     onDisconnect: () -> Unit,
@@ -482,12 +493,32 @@ private fun MainScreen(
         }
     }
 
-    val connecting = state.connecting || chain.status == AppState.ChainStatus.CONNECTING
+    // The first-run check owns the runner ports while it runs and publishes
+    // through the same state a connect does, so `torRunning` and the transport
+    // percentages go live underneath it. That is not a connect: the screen behind
+    // the check is still the idle main menu, and without this the ring would flip
+    // to READY / START VPN and the connect button would change from CONNECT while
+    // the user watches a check they have not finished. Mask the fields the check
+    // writes for as long as it runs, so the main screen under it reads OFFLINE and
+    // the connect button stays CONNECT until the check is over.
+    val warmupRunning = state.warmupRunning
+    val displayState = if (warmupRunning) {
+        state.copy(
+            torRunning = false,
+            connecting = false,
+            connected = false,
+            transports = emptyMap()
+        )
+    } else {
+        state
+    }
+
+    val connecting = displayState.connecting || chain.status == AppState.ChainStatus.CONNECTING
     // While the chain is in flight the plain VPN state is empty on purpose --
     // its interface was torn down before the SSTP negotiation -- so without
     // folding the chain in here the ring would read OFFLINE over a live chain.
-    val connected = state.connected || chain.status == AppState.ChainStatus.CONNECTED
-    val torRunning = state.torRunning
+    val connected = displayState.connected || chain.status == AppState.ChainStatus.CONNECTED
+    val torRunning = displayState.torRunning
     val scAnimated by animateColorAsState(sc, tween(450), label = "stateColor")
 
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -611,7 +642,7 @@ private fun MainScreen(
 
             Header(
                 statusColor = scAnimated,
-                statusLabel = statusLabel(state, chain),
+                statusLabel = statusLabel(displayState, chain),
                 onOpenDrawer = openDrawer,
                 modifier = Modifier.align(Alignment.TopCenter)
             )
@@ -630,12 +661,12 @@ private fun MainScreen(
                 connecting = connecting,
                 torRunning = torRunning,
                 connected = connected,
-                reconnecting = state.reconnecting,
-                stopping = state.stopping,
-                transport = state.transport,
-                peak = peakPct(state.connecting, state.torRunning, state.transports),
+                reconnecting = displayState.reconnecting,
+                stopping = displayState.stopping,
+                transport = displayState.transport,
+                peak = peakPct(displayState.connecting, displayState.torRunning, displayState.transports),
                 sc = scAnimated,
-                hasError = state.error != null || chain.status == AppState.ChainStatus.FAILED,
+                hasError = displayState.error != null || chain.status == AppState.ChainStatus.FAILED,
                 modifier = Modifier.align(Alignment.Center).offset(y = (-112).dp)
             )
 
@@ -643,27 +674,27 @@ private fun MainScreen(
                 modifier = Modifier.align(Alignment.Center),
                 ringColor = scAnimated,
                 glowColor = if (connecting || connected) scAnimated else null,
-                glyphColor = glyphColor(connecting, connected, state.stopping),
-                progress = ringProgressOf(state),
+                glyphColor = glyphColor(connecting, connected, displayState.stopping),
+                progress = ringProgressOf(displayState),
                 connecting = connecting,
-                enabled = !state.stopping,
+                enabled = !displayState.stopping,
                 onClick = onPrimary
             )
 
             Text(
-                labelText(state, chain),
+                labelText(displayState, chain),
                 modifier = Modifier
                     .align(Alignment.Center)
                     .offset(y = 106.dp)
                     .fillMaxWidth()
                     .padding(horizontal = 32.dp),
                 style = MaterialTheme.typography.bodyLarge.copy(letterSpacing = 1.4.sp),
-                color = if (state.error != null) DeltaTor.Red else DeltaTor.Muted,
+                color = if (displayState.error != null) DeltaTor.Red else DeltaTor.Muted,
                 textAlign = TextAlign.Center
             )
 
             BottomPanel(
-                state = state,
+                state = displayState,
                 onPrimary = onPrimary,
                 onStopVpn = onStopVpn,
                 onDisconnect = onDisconnect,
@@ -683,6 +714,7 @@ private fun MainScreen(
             // button is pressed.
             if (warmupOffered) {
                 WarmupScreen(
+                    language = language,
                     running = state.warmupRunning,
                     round = state.warmupRound,
                     total = if (state.warmupTotal > 0) state.warmupTotal
@@ -709,6 +741,7 @@ private fun MainScreen(
  */
 @Composable
 private fun WarmupScreen(
+    language: String,
     running: Boolean,
     round: Int,
     total: Int,
@@ -716,8 +749,8 @@ private fun WarmupScreen(
     onStart: () -> Unit,
     onSkip: () -> Unit
 ) {
-    val strings = warmupStrings(Config.language)
-    val rtl = Config.language == Config.LANGUAGE_FA
+    val strings = warmupStrings(language)
+    val rtl = language == Config.LANGUAGE_FA
     val spacing = if (rtl) 0.sp else 1.5.sp
     CompositionLocalProvider(
         if (rtl) {

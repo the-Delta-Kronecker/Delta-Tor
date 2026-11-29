@@ -111,9 +111,22 @@ public static partial class ParallelTorManager
     /// <summary>The real transport behind a runner name (`webtunnel-memory` -> `webtunnel`).</summary>
     public static string BaseTransportOf(string name)
     {
+        var hash = name.IndexOf('#');
+        if (hash >= 0) name = name[..hash];
         var idx = name.IndexOf(MemorySuffix, StringComparison.Ordinal);
         return idx < 0 ? name : name[..idx];
     }
+
+    /// <summary>
+    /// The name of the <paramref name="index"/>th copy of one mode.
+    ///
+    /// The first copy keeps the plain mode name so the log and the pool read
+    /// normally; the rest carry `#2`, `#3`, and so on.
+    /// <see cref="BaseTransportOf"/> strips that suffix, so every copy still files
+    /// its proven bridges under the real transport in the memory pool.
+    /// </summary>
+    public static string CopyName(string mode, int index) =>
+        index <= 1 ? mode : mode + "#" + index;
 
     private const string BridgeBaseUrl =
         "https://raw.githubusercontent.com/Sign-Function/Tor-Bridges-Collector/refs/heads/main/bridge";

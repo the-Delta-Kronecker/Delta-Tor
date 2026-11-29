@@ -20,9 +20,11 @@ import kotlinx.coroutines.CancellationException
  * starts with those bridges in front of the list.
  *
  * Six rounds, three cores each, and a 10-second cap per round: about a minute
- * end to end, which is what the screen tells the user to expect. The plan is
- * fixed rather than the user's own mode -- vanilla, obfs4 and webtunnel are the
- * three transports every install can race, and each one seeds its own pool.
+ * end to end, which is what the screen tells the user to expect. Every round
+ * races the Combined-Bridge plan -- the same mode a fresh install connects with,
+ * which covers vanilla, obfs4 and webtunnel at once -- as three independent cores
+ * side by side, so the pool is seeded from one plan explored three ways rather
+ * than one ordering of it.
  *
  * First run only, and the decision is frozen once, at application start, from
  * [Config.firstRunNoticeShown]: a fresh install has not shown the notice yet, an
@@ -37,19 +39,22 @@ object FirstRunWarmup {
     const val ROUNDS = 6
 
     /**
-     * The three transports every round races, side by side.
-     *
-     * The same trio [ParallelTorManager.TransportCombined] is built from, chosen
-     * because they are the transports a fresh install can always fetch and each
-     * seeds a separate pool. The check runs the plan itself, not the memory twins
-     * and not the user's own mode: it is here to prove paths, not to reproduce the
-     * connect they will start afterwards.
+     * The mode every round races: the same Combined-Bridge a fresh install
+     * connects with, not the user's own pick. It is the mode that covers
+     * vanilla, obfs4 and webtunnel at once, so a round seeds all three pools.
      */
-    val TRANSPORTS = listOf(
-        ParallelTorManager.TRANSPORT_VANILLA,
-        ParallelTorManager.TRANSPORT_OBFS4,
-        ParallelTorManager.TRANSPORT_WEBTUNNEL
-    )
+    private const val MODE = ParallelTorManager.TRANSPORT_COMBINED
+
+    /**
+     * How many copies of [MODE] race side by side in one round.
+     *
+     * Three, so the check explores the one merged list three ways at once instead
+     * of betting the round on a single ordering of it: the copies are independent
+     * Tor cores over the same bridges, each shuffled differently, and the round
+     * waits for all of them. They file their proven bridges under the real
+     * transport (the `#N` suffix is stripped), so the pool fills from all three.
+     */
+    private const val COPIES = 3
 
     /**
      * Where a round stops, and the part that matters: the round waits until *every*
@@ -151,13 +156,14 @@ object FirstRunWarmup {
                     context = context,
                     basePort = basePort,
                     sessionId = sessionId,
-                    transportMode = ParallelTorManager.TRANSPORT_AUTO,
+                    transportMode = MODE,
                     customBridges = "",
-                    autoTransports = TRANSPORTS.toSet(),
+                    autoTransports = emptySet(),
                     // The check races the plan itself and nothing else: the memory
                     // twins are what the real connect uses, and each round already
                     // banks whatever it proves into the pools.
-                    runMemory = false
+                    runMemory = false,
+                    copies = COPIES
                 ) { snapshot ->
                     val progress = snapshot.mapValues { (_, r) ->
                         if (r.failed != null) -1 else r.progress()

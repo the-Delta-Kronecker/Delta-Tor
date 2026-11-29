@@ -323,6 +323,11 @@ object ParallelTorManager {
      *        the chosen mode's runner alone. It does not stop the log being read:
      *        whatever proves itself on this connect is still recorded into the
      *        pool for its transport, it just does not get raced for this one.
+     * @param copies how many independent copies of the one plan to race. 1 (the
+     *        default) is every normal connect. The first-run check asks for 3 so a
+     *        single mode -- combined -- is explored three ways at once, each copy
+     *        shuffled differently over the same merged list. Only meaningful with
+     *        a single-plan mode; memory twins are not raced when copies > 1.
      */
     suspend fun race(
         context: Context,
@@ -332,6 +337,7 @@ object ParallelTorManager {
         customBridges: String,
         autoTransports: Set<String>,
         runMemory: Boolean = true,
+        copies: Int = 1,
         onProgress: (Map<String, TorRunner>) -> Unit
     ): TorRunner {
         stopAll()
@@ -441,25 +447,47 @@ object ParallelTorManager {
         // basePort belongs to the app's TUN bridge, so the runners start above it.
         val allPorts = runnerPorts(basePort)
         val plans = buildList {
-            when (mode) {
-                TRANSPORT_AUTO -> autoNames.forEach { name -> add(name to (lines[name] ?: "")) }
-                TRANSPORT_FRESH -> add(TRANSPORT_FRESH to (lines[TRANSPORT_FRESH] ?: ""))
-                TRANSPORT_COMBINED -> add(TRANSPORT_COMBINED to (lines[TRANSPORT_COMBINED] ?: ""))
-                TRANSPORT_VANILLA -> add(TRANSPORT_VANILLA to (lines[TRANSPORT_VANILLA] ?: ""))
-                TRANSPORT_OBFS4 -> add(TRANSPORT_OBFS4 to (lines[TRANSPORT_OBFS4] ?: ""))
-                TRANSPORT_WEBTUNNEL -> add(TRANSPORT_WEBTUNNEL to (lines[TRANSPORT_WEBTUNNEL] ?: ""))
-                TRANSPORT_SNOWFLAKE -> add(TRANSPORT_SNOWFLAKE to (lines[TRANSPORT_SNOWFLAKE] ?: ""))
-                TRANSPORT_DNSTT -> add(TRANSPORT_DNSTT to (lines[TRANSPORT_DNSTT] ?: ""))
-                TRANSPORT_MEEK_LITE -> add(TRANSPORT_MEEK_LITE to (lines[TRANSPORT_MEEK_LITE] ?: ""))
-                TRANSPORT_DIRECT -> add(TRANSPORT_DIRECT to "")
-                TRANSPORT_CUSTOM -> add(TRANSPORT_CUSTOM to (lines[TRANSPORT_CUSTOM] ?: ""))
+            if (copies > 1) {
+                // N independent copies of one plan, each over the same merged
+                // list, racing side by side. Used only by the first-run check,
+                // which explores the combined plan three ways at once rather than
+                // betting the whole check on one ordering of one list. Memory
+                // twins are deliberately not planned here: the check is about
+                // which path works now, not about the pool.
+                val content = lines[mode] ?: ""
+                for (i in 1..copies) add(copyName(mode, i) to content)
+            } else {
+                when (mode) {
+                    TRANSPORT_AUTO -> autoNames.forEach { name -> add(name to (lines[name] ?: "")) }
+                    TRANSPORT_FRESH -> add(TRANSPORT_FRESH to (lines[TRANSPORT_FRESH] ?: ""))
+                    TRANSPORT_COMBINED -> add(TRANSPORT_COMBINED to (lines[TRANSPORT_COMBINED] ?: ""))
+                    TRANSPORT_VANILLA -> add(TRANSPORT_VANILLA to (lines[TRANSPORT_VANILLA] ?: ""))
+                    TRANSPORT_OBFS4 -> add(TRANSPORT_OBFS4 to (lines[TRANSPORT_OBFS4] ?: ""))
+                    TRANSPORT_WEBTUNNEL -> add(TRANSPORT_WEBTUNNEL to (lines[TRANSPORT_WEBTUNNEL] ?: ""))
+                    TRANSPORT_SNOWFLAKE -> add(TRANSPORT_SNOWFLAKE to (lines[TRANSPORT_SNOWFLAKE] ?: ""))
+                    TRANSPORT_DNSTT -> add(TRANSPORT_DNSTT to (lines[TRANSPORT_DNSTT] ?: ""))
+                    TRANSPORT_MEEK_LITE -> add(TRANSPORT_MEEK_LITE to (lines[TRANSPORT_MEEK_LITE] ?: ""))
+                    TRANSPORT_DIRECT -> add(TRANSPORT_DIRECT to "")
+                    TRANSPORT_CUSTOM -> add(TRANSPORT_CUSTOM to (lines[TRANSPORT_CUSTOM] ?: ""))
+                }
+                if (mixedMemoryLines != null) {
+                    add(TRANSPORT_MEMORY to mixedMemoryLines)
+                }
+                if (twinMemoryLines != null && twinName != null) {
+                    add(twinName to twinMemoryLines)
+                }
             }
-            if (mixedMemoryLines != null) {
-                add(TRANSPORT_MEMORY to mixedMemoryLines)
-            }
-            if (twinMemoryLines != null && twinName != null) {
-                add(twinName to twinMemoryLines)
-            }
+        }
+
+        // Copies take their ports from the low end of the same reserved range
+        // every other runner uses: the check races these copies and nothing else,
+        // so the sockets are free, and their DNSPort (socks + DNS_PORT_OFFSET)
+        // stays inside the reservation as long as copies stay well under 19.
+        val portsForPlans = if (copies > 1) {
+            val copyPorts = plans.mapIndexed { index, (name, _) -> name to basePort + 1 + index }
+            allPorts + copyPorts
+        } else {
+            allPorts
         }
 
         if (plans.isEmpty()) {
@@ -482,7 +510,7 @@ object ParallelTorManager {
 
         val planNames = plans.map { it.first }.toSet()
         lastPlans = plans.toMap()
-        lastPorts = allPorts.filterKeys { it in planNames }
+        lastPorts = portsForPlans.filterKeys { it in planNames }
 
         val gen = beginRunners()
 
@@ -490,8 +518,8 @@ object ParallelTorManager {
             val runner = TorRunner(
                 context,
                 name,
-                allPorts.getValue(name),
-                dnsPortFor(allPorts.getValue(name)),
+                portsForPlans.getValue(name),
+                dnsPortFor(portsForPlans.getValue(name)),
                 bridgeLines
             )
             synchronized(runnersLock) { runners[name] = runner }

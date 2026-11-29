@@ -74,6 +74,11 @@ public static partial class ParallelTorManager
     /// with a live snapshot, including runners that have not finished starting.
     /// <paramref name="runMemory"/> false starts the chosen mode's runner alone
     /// (the log is still read, so what proves itself is still recorded).
+    /// <paramref name="copies"/> > 1 races that many independent copies of the one
+    /// plan, each over the same merged list and each shuffled differently. The
+    /// first-run check asks for 3 so it explores one mode -- combined -- three
+    /// ways at once instead of betting the round on one ordering of it. Memory
+    /// twins are not planned when copies > 1.
     /// </summary>
     public static TorRunner Race(
         int basePort,
@@ -82,6 +87,7 @@ public static partial class ParallelTorManager
         string customBridges,
         IReadOnlySet<string> autoTransports,
         bool runMemory = true,
+        int copies = 1,
         Action<IReadOnlyDictionary<string, TorRunner>>? onProgress = null)
     {
         StopAll();
@@ -193,31 +199,57 @@ public static partial class ParallelTorManager
         var plans = new List<KeyValuePair<string, string>>();
         void Plan(string name) =>
             plans.Add(new KeyValuePair<string, string>(name, lines.TryGetValue(name, out var l) ? l : ""));
-        switch (mode)
+        if (copies > 1)
         {
-            case TransportAuto:
-                foreach (var name in autoNames) Plan(name);
-                break;
-            case TransportFresh:
-            case TransportCombined:
-            case TransportVanilla:
-            case TransportObfs4:
-            case TransportWebtunnel:
-            case TransportSnowflake:
-            case TransportCustom:
-                Plan(mode);
-                break;
-            case TransportDirect:
-                plans.Add(new KeyValuePair<string, string>(TransportDirect, ""));
-                break;
+            // N independent copies of one plan, each over the same merged list,
+            // racing side by side. Used only by the first-run check, which
+            // explores the combined plan three ways at once rather than betting
+            // the whole check on one ordering of one list. Memory twins are
+            // deliberately not planned here: the check is about which path works
+            // now, not about the pool.
+            lines.TryGetValue(mode, out var content);
+            for (var i = 1; i <= copies; i++)
+                plans.Add(new KeyValuePair<string, string>(CopyName(mode, i), content ?? ""));
         }
-        if (mixedMemoryLines != null)
+        else
         {
-            plans.Add(new KeyValuePair<string, string>(TransportMemory, mixedMemoryLines));
+            switch (mode)
+            {
+                case TransportAuto:
+                    foreach (var name in autoNames) Plan(name);
+                    break;
+                case TransportFresh:
+                case TransportCombined:
+                case TransportVanilla:
+                case TransportObfs4:
+                case TransportWebtunnel:
+                case TransportSnowflake:
+                case TransportCustom:
+                    Plan(mode);
+                    break;
+                case TransportDirect:
+                    plans.Add(new KeyValuePair<string, string>(TransportDirect, ""));
+                    break;
+            }
+            if (mixedMemoryLines != null)
+            {
+                plans.Add(new KeyValuePair<string, string>(TransportMemory, mixedMemoryLines));
+            }
+            if (twinMemoryLines != null && twinName != null)
+            {
+                plans.Add(new KeyValuePair<string, string>(twinName, twinMemoryLines));
+            }
         }
-        if (twinMemoryLines != null && twinName != null)
+
+        // Copies take their ports from the low end of the same reserved range
+        // every other runner uses: the check races these copies and nothing else,
+        // so the sockets are free, and their DnsPort (socks + DnsPortOffset) stays
+        // inside the reservation as long as copies stay well under it.
+        var portsForPlans = new Dictionary<string, int>(allPorts, StringComparer.Ordinal);
+        if (copies > 1)
         {
-            plans.Add(new KeyValuePair<string, string>(twinName, twinMemoryLines));
+            for (var i = 0; i < plans.Count; i++)
+                portsForPlans[plans[i].Key] = basePort + 1 + i;
         }
 
         if (plans.Count == 0)
@@ -239,14 +271,14 @@ public static partial class ParallelTorManager
 
         var planNames = plans.Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
         _lastPlans = plans.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
-        _lastPorts = allPorts.Where(kv => planNames.Contains(kv.Key))
+        _lastPorts = portsForPlans.Where(kv => planNames.Contains(kv.Key))
             .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
 
         var gen = BeginRunners();
 
         foreach (var (name, bridgeLines) in preparedPlans)
         {
-            var runner = new TorRunner(name, allPorts[name], bridgeLines);
+            var runner = new TorRunner(name, portsForPlans[name], bridgeLines);
             lock (RunnersLock)
             {
                 // Copy-on-write: a reader iterating a published snapshot never
