@@ -149,18 +149,30 @@ object ParallelTorManager {
 
     /** The real transport behind a runner name (`webtunnel-memory` -> `webtunnel`). */
     fun baseTransportOf(name: String): String =
-        name.substringBefore('#').substringBefore(MEMORY_SUFFIX)
+        name.substringBefore(CopySep).substringBefore(MEMORY_SUFFIX)
+
+    /**
+     * Separator between a mode and its copy index (`combined~2`).
+     *
+     * Deliberately not `#`: the runner name becomes the Tor data-directory path
+     * (`tor_data_combined~2`), and Tor's torrc parser treats `#` as the start of a
+     * comment wherever it appears -- mid-token included. With `#` every copy's
+     * `DataDirectory` truncated back to the first copy's path, so copies 2 and 3
+     * hit that directory's lock, Tor refused to start, and only copy 1 survived.
+     * `~` is not special to torrc and is safe in a path.
+     */
+    private const val CopySep = "~"
 
     /**
      * The name of the [index]th copy of one mode.
      *
      * The first copy keeps the plain mode name so the log and the pool read
-     * normally; the rest carry `#2`, `#3`, and so on. [baseTransportOf] strips
+     * normally; the rest carry `~2`, `~3`, and so on. [baseTransportOf] strips
      * that suffix, so every copy still files its proven bridges under the real
      * transport in the memory pool.
      */
     private fun copyName(mode: String, index: Int): String =
-        if (index <= 1) mode else "$mode#$index"
+        if (index <= 1) mode else "$mode$CopySep$index"
 
     private const val BRIDGE_BASE_URL =
         "https://raw.githubusercontent.com/Sign-Function/Tor-Bridges-Collector/refs/heads/main/bridge"

@@ -111,22 +111,34 @@ public static partial class ParallelTorManager
     /// <summary>The real transport behind a runner name (`webtunnel-memory` -> `webtunnel`).</summary>
     public static string BaseTransportOf(string name)
     {
-        var hash = name.IndexOf('#');
-        if (hash >= 0) name = name[..hash];
+        var copy = name.IndexOf(CopySep, StringComparison.Ordinal);
+        if (copy >= 0) name = name[..copy];
         var idx = name.IndexOf(MemorySuffix, StringComparison.Ordinal);
         return idx < 0 ? name : name[..idx];
     }
 
     /// <summary>
+    /// Separator between a mode and its copy index (`combined~2`).
+    ///
+    /// Deliberately not `#`: the runner name becomes the Tor data-directory path
+    /// (`tor\combined~2`), and Tor's torrc parser treats `#` as the start of a
+    /// comment wherever it appears -- mid-token included. With `#` every copy's
+    /// `DataDirectory` truncated back to the first copy's path, so copies 2 and 3
+    /// hit that directory's lock, Tor refused to start, and only copy 1 survived.
+    /// `~` is not special to torrc and is safe in a path.
+    /// </summary>
+    public const string CopySep = "~";
+
+    /// <summary>
     /// The name of the <paramref name="index"/>th copy of one mode.
     ///
     /// The first copy keeps the plain mode name so the log and the pool read
-    /// normally; the rest carry `#2`, `#3`, and so on.
+    /// normally; the rest carry `~2`, `~3`, and so on.
     /// <see cref="BaseTransportOf"/> strips that suffix, so every copy still files
     /// its proven bridges under the real transport in the memory pool.
     /// </summary>
     public static string CopyName(string mode, int index) =>
-        index <= 1 ? mode : mode + "#" + index;
+        index <= 1 ? mode : mode + CopySep + index;
 
     private const string BridgeBaseUrl =
         "https://raw.githubusercontent.com/Sign-Function/Tor-Bridges-Collector/refs/heads/main/bridge";

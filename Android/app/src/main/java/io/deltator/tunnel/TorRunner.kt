@@ -633,6 +633,17 @@ class TorRunner(
 
     // --- torrc ---
 
+    /**
+     * A path as a torrc value: double-quoted.
+     *
+     * Tor's parser treats `#` as a comment start anywhere in the line, so an
+     * unquoted path containing one is truncated at it; quoting also keeps a path
+     * with spaces in one token. Backslashes are doubled the way Tor's own
+     * escaping wants, though an Android path never carries one.
+     */
+    private fun quotePath(path: String): String =
+        "\"" + path.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
     private fun writeTorrc(cleanLines: List<String>, isVanilla: Boolean, isDirect: Boolean = false): String {
         // Filtered to real transport names for the same reason start() does: a
         // plain `ip:port fp` line has an address as its first token, and treating
@@ -655,12 +666,17 @@ class TorRunner(
             appendLine("DNSPort $listenHost:$dnsPort")
             appendLine("AutomapHostsOnResolve 1")
             appendLine("VirtualAddrNetworkIPv4 10.192.0.0/10")
-            appendLine("DataDirectory ${dataDir.absolutePath}")
+            // Quoted, matching the Windows torrc. Tor's torrc parser treats `#` as
+            // the start of a comment anywhere in the line, so an unquoted path
+            // containing one is silently truncated -- which is exactly how every
+            // copy of the check ended up pointed at the first copy's data
+            // directory and only one of them would start.
+            appendLine("DataDirectory ${quotePath(dataDir.absolutePath)}")
             appendLine("UseBridges ${if (isDirect) 0 else 1}")
             val geoipFile = File(dataDir, "geoip")
             val geoip6File = File(dataDir, "geoip6")
-            if (geoipFile.exists()) appendLine("GeoIPFile ${geoipFile.absolutePath}")
-            if (geoip6File.exists()) appendLine("GeoIPv6File ${geoip6File.absolutePath}")
+            if (geoipFile.exists()) appendLine("GeoIPFile ${quotePath(geoipFile.absolutePath)}")
+            if (geoip6File.exists()) appendLine("GeoIPv6File ${quotePath(geoip6File.absolutePath)}")
             appendLine("Log info stdout")
             appendLine("KeepalivePeriod 30")
             appendLine("ClientUseIPv4 1")
