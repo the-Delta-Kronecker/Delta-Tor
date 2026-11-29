@@ -355,14 +355,45 @@ class TorVpnService : VpnService() {
      */
     private fun warmup() {
         val s = AppState.state.value
-        if (!FirstRunWarmup.pending) return
-        if (s.stopping || s.warmupRunning) return
+        if (!FirstRunWarmup.pending) {
+            Log.i(TAG, "network check not started: it is already done")
+            // Reached through startForegroundService(), so on a cold start this
+            // service owes the framework a startForeground() within a few seconds or
+            // it is killed with ForegroundServiceDidNotStartInTimeException. There is
+            // no check to run and nothing else owns the service, so satisfy the
+            // contract and go: post, then immediately drop it.
+            startForeground(
+                NOTIFICATION_ID,
+                buildNotification("Checking your network\u2026", progress = true, progressValue = 0)
+            )
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
         if (AppState.vpnStarted) {
+            // A connect owns the service, which is already foreground: a second
+            // startForegroundService() to a running foreground service creates no
+            // new deadline, so this can simply decline.
             Log.i(TAG, "network check skipped: a connection already owns the runners")
+            return
+        }
+        if (s.stopping || s.warmupRunning) {
+            Log.i(
+                TAG,
+                if (s.warmupRunning) "network check already running" else "a stop owns the runners"
+            )
             return
         }
 
         warmupJob?.cancel()
+
+        // The check races for far longer than the start-foreground deadline, so the
+        // promise is kept here, first, before any work -- exactly as connect() does.
+        startForeground(
+            NOTIFICATION_ID,
+            buildNotification("Checking your network\u2026", progress = true, progressValue = 0)
+        )
+
         AppState.update {
             it.copy(
                 warmupRunning = true,
@@ -381,11 +412,24 @@ class TorVpnService : VpnService() {
                     transportMode = Config.transportMode,
                     customBridges = Config.customBridges,
                     autoTransports = Config.autoTransports,
-                    runMemory = Config.runMemory
+                    // The first-run check races the plan itself and nothing else.
+                    // The memory twins are what the real connect uses; racing them
+                    // here would test a path the user has not chosen yet, and the
+                    // check already banks whatever its own rounds prove.
+                    runMemory = false
                 ) { round, total, progress ->
                     AppState.update {
                         it.copy(transports = progress, warmupRound = round, warmupTotal = total)
                     }
+                    val maxProg = progress.values.filter { it >= 0 }.maxOrNull() ?: 0
+                    val detail = progress.entries.joinToString("  ") { (k, v) ->
+                        "$k=${if (v < 0) "FAIL" else "$v%"}"
+                    }
+                    updateNotification(
+                        "Checking your network ($round/$total)  \u00b7  $detail",
+                        progress = true,
+                        progressValue = maxProg
+                    )
                 }
             } catch (e: CancellationException) {
                 Log.i(TAG, "network check cancelled")
@@ -399,6 +443,12 @@ class TorVpnService : VpnService() {
                 withContext(Dispatchers.IO) {
                     try { ParallelTorManager.stopAllAndWait(Config.proxyPort) } catch (_: Exception) {}
                 }
+                // The check owns no VPN and holds no tunnel, so its foreground
+                // notification goes with it - dropped while warmupRunning is still
+                // true, so a connect cannot slip in against a service that is on
+                // its way out.
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
                 AppState.update {
                     it.copy(
                         warmupRunning = false,

@@ -299,7 +299,11 @@ public static class BridgeRace
                 Config.TransportMode,
                 Config.CustomBridges,
                 Config.AutoTransports,
-                Config.RunMemory,
+                // The first-run check races the plan itself and nothing else. The
+                // memory twins belong to the real connect the user starts
+                // afterwards; racing them here would exercise a path that has not
+                // been chosen yet, and each round already banks what it proves.
+                runMemory: false,
                 onRoundProgress: (round, total, progress) =>
                 {
                     AppState.Update(s => s with
