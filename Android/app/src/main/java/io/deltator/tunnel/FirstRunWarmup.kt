@@ -19,7 +19,7 @@ import kotlinx.coroutines.CancellationException
  * ParallelTorManager.race's finally). The connect the user waits for then
  * starts with those bridges in front of the list.
  *
- * Two rounds, three cores each, and a 30-second cap per round: about a minute
+ * Six rounds, three cores each, and a 10-second cap per round: about a minute
  * end to end, which is what the screen tells the user to expect. The plan is
  * fixed rather than the user's own mode -- vanilla, obfs4 and webtunnel are the
  * three transports every install can race, and each one seeds its own pool.
@@ -34,7 +34,7 @@ object FirstRunWarmup {
     private const val TAG = "FirstRunWarmup"
 
     /** How many times the plan is raced before the user's own connect. */
-    const val ROUNDS = 2
+    const val ROUNDS = 6
 
     /**
      * The three transports every round races, side by side.
@@ -52,32 +52,33 @@ object FirstRunWarmup {
     )
 
     /**
-     * Where a round stops: as soon as the race reaches this percentage, the round
-     * is over and the next one starts.
+     * Where a round stops, and the part that matters: the round waits until *every*
+     * live transport has reached this percentage, not until the first one does.
+     *
+     * One transport clearing it proves one path; the point of a round here is to
+     * give each pool its own proof, so stopping the moment the quickest one arrives
+     * would leave the other two empty and make the round mostly wasted. A transport
+     * that has failed (progress -1) is not waited for -- it cannot get there.
      */
-    private const val STOP_PERCENT = 30
+    private const val STOP_PERCENT = 25
 
     /**
-     * How long a round keeps running after it first reaches [STOP_PERCENT], so the
-     * bridge-descriptor line has time to land and the round actually banks
-     * something. Ends the moment the proof arrives, so this is an upper bound.
+     * How long a round keeps running after the last live transport has reached
+     * [STOP_PERCENT], so the bridge-descriptor lines have time to land and the round
+     * actually banks something. Ends early the moment the proof arrives, so this is
+     * an upper bound.
      */
-    private const val PROOF_GRACE_MS = 4_000L
+    private const val PROOF_GRACE_MS = 2_000L
 
     /**
-     * The hard cap on a round. Whatever the plan has done by then, it is stopped:
-     * a round that has not reached the stop point in this long is not going to, and
-     * the screen promised roughly a minute for the whole check. Two rounds at this
-     * cap is exactly that minute.
+     * The hard cap on a round. Whatever the plan has done by then, it is stopped: a
+     * round that has transports still short of the stop point in this long is not
+     * going to get them there, and six rounds at this cap is the minute the screen
+     * promises. This is the only backstop -- there is no "run to 100%" cut, because
+     * a transport already past the stop point must be allowed to keep climbing
+     * while the slower ones catch up, right up to this timeout.
      */
-    private const val ROUND_TIMEOUT_MS = 30_000L
-
-    /**
-     * The other backstop: a round that is climbing but has not proved anything and
-     * has gone well past the stop point is cut here rather than left to run to
-     * 100%, which is not what this check is for.
-     */
-    private const val HARD_STOP_PERCENT = 80
+    private const val ROUND_TIMEOUT_MS = 10_000L
 
     /**
      * Unwinds a round from inside the race's progress callback -- the only place
@@ -142,9 +143,8 @@ object FirstRunWarmup {
             // the next launch.
             if (AppState.state.value.stopping) return false
             val round = roundsDone + 1
-            var high = 0
             var proved = false
-            var reachedStopAt = 0L
+            var allAtStopAt = 0L
             val startedAt = System.currentTimeMillis()
             try {
                 ParallelTorManager.race(
@@ -169,23 +169,22 @@ object FirstRunWarmup {
                     if (!proved && snapshot.values.any { it.healthyBridges().isNotEmpty() }) {
                         proved = true
                     }
-                    val live = progress.values.filter { it >= 0 }.maxOrNull() ?: 0
-                    if (live > high) high = live
                     onRoundProgress(round, ROUNDS, progress)
 
                     val now = System.currentTimeMillis()
-                    if (reachedStopAt == 0L && high >= STOP_PERCENT) reachedStopAt = now
 
-                    // The round is done when it has reached the stop percentage AND
-                    // the descriptor line has had its grace to arrive, or the moment
-                    // it has proved a bridge at the percentage, or when either
-                    // backstop fires.
-                    val pastGrace = reachedStopAt != 0L && now - reachedStopAt >= PROOF_GRACE_MS
-                    val atStop = high >= STOP_PERCENT
-                    val done = (atStop && proved) || (pastGrace && atStop)
-                    val forced = high >= HARD_STOP_PERCENT ||
-                        now - startedAt >= ROUND_TIMEOUT_MS
-                    if (done || forced) {
+                    // The round waits for *every* live transport, not the first:
+                    // each one seeds its own pool, so a round cut when the quickest
+                    // arrives would leave the others empty. A failed transport
+                    // (progress -1) is dead, not slow, and is not waited for; if
+                    // they all failed the race itself throws below.
+                    val live = progress.values.filter { it >= 0 }
+                    val allAtStop = live.isNotEmpty() && live.all { it >= STOP_PERCENT }
+                    if (allAtStop && allAtStopAt == 0L) allAtStopAt = now
+
+                    val pastGrace = allAtStopAt != 0L && now - allAtStopAt >= PROOF_GRACE_MS
+                    val forced = now - startedAt >= ROUND_TIMEOUT_MS
+                    if ((allAtStop && proved) || pastGrace || forced) {
                         // Tear the runners down here rather than waiting for the
                         // race to notice: stopAll bumps the generation, so the
                         // loop unwinds on its next checkGeneration instead of
@@ -198,7 +197,7 @@ object FirstRunWarmup {
                 // winner's bridges. That is the best a round can do.
                 Log.i(TAG, "round $round/$ROUNDS bootstrapped fully")
             } catch (_: WarmupStop) {
-                Log.i(TAG, "round $round/$ROUNDS stopped at $high% (bridge proven: $proved)")
+                Log.i(TAG, "round $round/$ROUNDS stopped (bridge proven: $proved)")
             } catch (e: CancellationException) {
                 // Skip: the user abandoned the check. Rethrow so the caller's
                 // finally still runs and the state is cleared - swallowing it here

@@ -15,7 +15,7 @@ namespace DeltaTor.Core;
 /// out -- see ParallelTorManager.Race's finally). The connect the user waits
 /// for then starts with those bridges in front of the list.
 ///
-/// Two rounds, three cores each, and a 30-second cap per round: about a minute
+/// Six rounds, three cores each, and a 10-second cap per round: about a minute
 /// end to end, which is what the dialog tells the user to expect. The plan is
 /// fixed rather than the user's own mode -- vanilla, obfs4 and webtunnel are the
 /// three transports every install can race, and each one seeds its own pool.
@@ -32,7 +32,7 @@ public static class FirstRunWarmup
     private const string TAG = "FirstRunWarmup";
 
     /// <summary>How many times the plan is raced before the user's own connect.</summary>
-    public const int Rounds = 2;
+    public const int Rounds = 6;
 
     /// <summary>
     /// The three transports every round races, side by side.
@@ -51,40 +51,35 @@ public static class FirstRunWarmup
     };
 
     /// <summary>
-    /// Where a round stops: as soon as the race reaches this percentage, the round
-    /// is over and the next one starts.
+    /// Where a round stops, and the part that matters: the round waits until
+    /// *every* live transport has reached this percentage, not until the first one
+    /// does.
     ///
-    /// A round waits a few more seconds after reaching it
-    /// (<see cref="ProofGraceMs"/>) before actually cutting the runners. That grace
-    /// is not a second target: it is the time Tor takes, having just reached the
-    /// stop point, to log the bridge-descriptor line that banks the bridges into the
-    /// memory. Cutting at exactly the percentage with no grace is what would make
-    /// the whole check pointless - the round would prove nothing and the pool would
-    /// stay empty.
+    /// One transport clearing it proves one path; the point of a round here is to
+    /// give each pool its own proof, so stopping the moment the quickest one
+    /// arrives would leave the other two empty and make the round mostly wasted. A
+    /// transport that has failed (progress -1) is not waited for -- it cannot get
+    /// there.
     /// </summary>
-    public const int StopPercent = 30;
+    public const int StopPercent = 25;
 
     /// <summary>
-    /// How long a round keeps running after it first reaches
-    /// <see cref="StopPercent"/>, to let the descriptor line land. Ends early the
-    /// moment the proof arrives, so this is an upper bound, not a wait.
+    /// How long a round keeps running after the last live transport has reached
+    /// <see cref="StopPercent"/>, so the bridge-descriptor lines have time to land
+    /// and the round actually banks something. Ends early the moment the proof
+    /// arrives, so this is an upper bound, not a wait.
     /// </summary>
-    private const long ProofGraceMs = 4_000L;
+    private const long ProofGraceMs = 2_000L;
 
     /// <summary>
     /// The hard cap on a round. Whatever the plan has done by then, it is stopped:
-    /// a round that has not reached the stop point in this long is not going to, and
-    /// the dialog promised roughly a minute for the whole check. Two rounds at this
-    /// cap is exactly that minute.
+    /// a round that has transports still short of the stop point in this long is
+    /// not going to get them there, and six rounds at this cap is the minute the
+    /// dialog promises. This is the only backstop -- there is no "run to 100%" cut,
+    /// because a transport already past the stop point must be allowed to keep
+    /// climbing while the slower ones catch up, right up to this timeout.
     /// </summary>
-    private const long RoundTimeoutMs = 30_000L;
-
-    /// <summary>
-    /// The other backstop: a round that is climbing but has not proved anything and
-    /// has gone well past the stop point is cut here rather than left to run to
-    /// 100%, which is not what this check is for.
-    /// </summary>
-    private const int HardStopPercent = 80;
+    private const long RoundTimeoutMs = 10_000L;
 
     /// <summary>
     /// Unwinds a round from inside the race's progress callback -- the only
@@ -165,9 +160,8 @@ public static class FirstRunWarmup
             // the next launch.
             if (AppState.State.Stopping) return false;
             var round = RoundsDone + 1;
-            var high = 0;
             var proved = false;
-            var reachedStopAt = 0L;   // tick when this round first hit StopPercent
+            var allAtStopAt = 0L;   // tick when every live transport last hit StopPercent
             var startedAt = Environment.TickCount64;
             try
             {
@@ -191,8 +185,6 @@ public static class FirstRunWarmup
                         // line, not the percentage.
                         if (!proved && snapshot.Values.Any(r => r.HealthyBridges().Count > 0))
                             proved = true;
-                        var live = progress.Values.Where(v => v >= 0).DefaultIfEmpty(0).Max();
-                        if (live > high) high = live;
                         onRoundProgress(round, Rounds, progress);
 
                         // The user skipped between polls: unwind this round now,
@@ -200,17 +192,19 @@ public static class FirstRunWarmup
                         if (_cancelled) throw new Cancelled();
 
                         var now = Environment.TickCount64;
-                        if (reachedStopAt == 0 && high >= StopPercent) reachedStopAt = now;
 
-                        // The round is done when it has reached the stop percentage
-                        // AND the descriptor line has had its grace to arrive, or
-                        // when it has proved a bridge and is at the percentage, or
-                        // when either backstop fires.
-                        var pastGrace = reachedStopAt != 0 && now - reachedStopAt >= ProofGraceMs;
-                        var atStop = high >= StopPercent;
-                        var done = (atStop && proved) || (pastGrace && atStop);
-                        var forced = high >= HardStopPercent || now - startedAt >= RoundTimeoutMs;
-                        if (done || forced)
+                        // The round waits for *every* live transport, not the first:
+                        // each one seeds its own pool, so a round cut when the
+                        // quickest arrives would leave the others empty. A failed
+                        // transport (progress -1) is dead, not slow, and is not
+                        // waited for; if they all failed the race itself throws.
+                        var live = progress.Values.Where(v => v >= 0).ToList();
+                        var allAtStop = live.Count > 0 && live.All(v => v >= StopPercent);
+                        if (allAtStop && allAtStopAt == 0) allAtStopAt = now;
+
+                        var pastGrace = allAtStopAt != 0 && now - allAtStopAt >= ProofGraceMs;
+                        var forced = now - startedAt >= RoundTimeoutMs;
+                        if ((allAtStop && proved) || pastGrace || forced)
                         {
                             ParallelTorManager.StopAll();
                             throw new WarmupStop();
@@ -222,8 +216,7 @@ public static class FirstRunWarmup
             }
             catch (WarmupStop)
             {
-                AppLog.I(TAG,
-                    $"round {round}/{Rounds} stopped at {high}% (bridge proven: {proved})");
+                AppLog.I(TAG, $"round {round}/{Rounds} stopped (bridge proven: {proved})");
             }
             catch (Cancelled)
             {

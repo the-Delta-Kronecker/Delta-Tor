@@ -148,7 +148,19 @@ object ParallelTorManager {
         lines.lineSequence().filter { it.isNotBlank() }.take(MEMORY_RUNNER_LINES).joinToString("\n")
 
     /** The real transport behind a runner name (`webtunnel-memory` -> `webtunnel`). */
-    fun baseTransportOf(name: String): String = name.substringBefore(MEMORY_SUFFIX)
+    fun baseTransportOf(name: String): String =
+        name.substringBefore('#').substringBefore(MEMORY_SUFFIX)
+
+    /**
+     * The name of the [index]th copy of one mode.
+     *
+     * The first copy keeps the plain mode name so the log and the pool read
+     * normally; the rest carry `#2`, `#3`, and so on. [baseTransportOf] strips
+     * that suffix, so every copy still files its proven bridges under the real
+     * transport in the memory pool.
+     */
+    private fun copyName(mode: String, index: Int): String =
+        if (index <= 1) mode else "$mode#$index"
 
     private const val BRIDGE_BASE_URL =
         "https://raw.githubusercontent.com/Sign-Function/Tor-Bridges-Collector/refs/heads/main/bridge"
