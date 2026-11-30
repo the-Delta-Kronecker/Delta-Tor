@@ -231,6 +231,17 @@ object ParallelTorManager {
     private const val STAGGER_MS = 10_000L
 
     /**
+     * Past this percentage, a quiet step is no longer escalated.
+     *
+     * A step that has reached half way has proved it is on a path that works, and
+     * the rest of its bootstrap is the Tor network taking its time rather than the
+     * transport being blocked. Ten silent seconds there is not a stall, so the step
+     * is held and left to finish instead of being dropped for the next transport.
+     * Below it, silence still means "try the next one".
+     */
+    private const val HOLD_PERCENT = 50
+
+    /**
      * One step of auto's escalation: a transport, its own memory twin, and whether
      * that twin exists at all.
      *
@@ -754,36 +765,49 @@ object ParallelTorManager {
                         stepBestPercent = best
                         stepStartedAt = System.currentTimeMillis()
                     } else if (System.currentTimeMillis() - stepStartedAt >= STAGGER_MS) {
-                        val step = autoSteps[autoStep]
-                        val next = autoStep + 1
-                        if (next < autoSteps.size) {
-                            val keepTwin = step.twinLines != null &&
-                                snapshot[step.twinName]?.let {
-                                    it.failed == null && it.progress() > 0
-                                } == true
-                            Log.i(TAG, "Auto step ${autoStep + 1} stalled at $stepBestPercent%; " +
-                                "dropping ${step.base}, moving to step ${next + 1}" +
-                                if (keepTwin) " (keeping ${step.twinName})" else "")
-                            Log.transport(sessionId, step.base, 'W', TAG,
-                                "auto step ${autoStep + 1} stalled at $stepBestPercent% after " +
-                                    "${STAGGER_MS / 1000}s; starting step ${next + 1}")
-                            // Stop the stalled transport, and its twin only if the
-                            // twin did not prove anything itself.
-                            synchronized(runnersLock) { runners[step.base]?.stop() }
-                            synchronized(runnersLock) { runners.remove(step.base) }
-                            if (!keepTwin && step.twinLines != null) {
-                                synchronized(runnersLock) { runners[step.twinName]?.stop() }
-                                synchronized(runnersLock) { runners.remove(step.twinName) }
+                        // Past half way, a quiet ten seconds is not a stall: a step
+                        // that has already reached HOLD_PERCENT is left to finish
+                        // rather than dropped for the next transport. Only a step
+                        // that never got that far is escalated on silence.
+                        if (stepBestPercent >= HOLD_PERCENT) {
+                            Log.i(TAG, "Auto step ${autoStep + 1} quiet at $stepBestPercent% " +
+                                "(>= $HOLD_PERCENT%); holding it instead of escalating")
+                            Log.transport(sessionId, autoSteps[autoStep].base, 'I', TAG,
+                                "auto step ${autoStep + 1} quiet at $stepBestPercent% " +
+                                    "(>= $HOLD_PERCENT%); kept running, not escalated")
+                            stepStartedAt = System.currentTimeMillis()
+                        } else {
+                            val step = autoSteps[autoStep]
+                            val next = autoStep + 1
+                            if (next < autoSteps.size) {
+                                val keepTwin = step.twinLines != null &&
+                                    snapshot[step.twinName]?.let {
+                                        it.failed == null && it.progress() > 0
+                                    } == true
+                                Log.i(TAG, "Auto step ${autoStep + 1} stalled at $stepBestPercent%; " +
+                                    "dropping ${step.base}, moving to step ${next + 1}" +
+                                    if (keepTwin) " (keeping ${step.twinName})" else "")
+                                Log.transport(sessionId, step.base, 'W', TAG,
+                                    "auto step ${autoStep + 1} stalled at $stepBestPercent% after " +
+                                        "${STAGGER_MS / 1000}s; starting step ${next + 1}")
+                                // Stop the stalled transport, and its twin only if the
+                                // twin did not prove anything itself.
+                                synchronized(runnersLock) { runners[step.base]?.stop() }
+                                synchronized(runnersLock) { runners.remove(step.base) }
+                                if (!keepTwin && step.twinLines != null) {
+                                    synchronized(runnersLock) { runners[step.twinName]?.stop() }
+                                    synchronized(runnersLock) { runners.remove(step.twinName) }
+                                }
+                                autoStep = next
+                                startAutoStep(autoStep)
                             }
-                            autoStep = next
-                            startAutoStep(autoStep)
+                            // On the last step there is nothing to escalate to: the
+                            // per-step clock still resets (so the timeout below is
+                            // measured honestly) but the runners are left to keep
+                            // trying until the outer race timeout.
+                            stepStartedAt = System.currentTimeMillis()
+                            stepBestPercent = -1
                         }
-                        // On the last step there is nothing to escalate to: the
-                        // per-step clock still resets (so the timeout below is
-                        // measured honestly) but the runners are left to keep trying
-                        // until the outer race timeout.
-                        stepStartedAt = System.currentTimeMillis()
-                        stepBestPercent = -1
                     }
                 }
 

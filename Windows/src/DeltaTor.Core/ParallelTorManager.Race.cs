@@ -503,48 +503,64 @@ public static partial class ParallelTorManager
                     }
                     else if (nowMs - stepStartedAt >= AutoStaggerMs)
                     {
-                        var step = autoSteps[autoStep];
-                        var nextStep = autoStep + 1;
-                        if (nextStep < autoSteps.Count)
+                        // Past half way, a quiet ten seconds is not a stall: a step
+                        // that has already reached HoldPercent is left to finish
+                        // rather than dropped for the next transport. Only a step
+                        // that never got that far is escalated on silence.
+                        if (stepBestPercent >= HoldPercent)
                         {
-                            var keepTwin = step.TwinLines != null &&
-                                lastSeen.TryGetValue(step.TwinName, out var tw) &&
-                                tw.Failed == null && tw.Progress() > 0;
-                            AppLog.I(TAG, $"Auto step {autoStep + 1} stalled at {stepBestPercent}%; " +
-                                $"dropping {step.Base}, moving to step {nextStep + 1}" +
-                                (keepTwin ? $" (keeping {step.TwinName})" : ""));
-                            AppLog.Transport(sessionId, step.Base, 'W', TAG,
-                                $"auto step {autoStep + 1} stalled at {stepBestPercent}% after " +
-                                $"{AutoStaggerMs / 1000}s; starting step {nextStep + 1}");
-                            // Stop the stalled transport, and its twin only if the twin
-                            // did not prove anything itself.
-                            lock (RunnersLock)
+                            AppLog.I(TAG, $"Auto step {autoStep + 1} quiet at {stepBestPercent}% " +
+                                $"(>= {HoldPercent}%); holding it instead of escalating");
+                            AppLog.Transport(sessionId, autoSteps[autoStep].Base, 'I', TAG,
+                                $"auto step {autoStep + 1} quiet at {stepBestPercent}% " +
+                                $"(>= {HoldPercent}%); kept running, not escalated");
+                            stepStartedAt = nowMs;
+                        }
+                        else
+                        {
+                            var step = autoSteps[autoStep];
+                            var nextStep = autoStep + 1;
+                            if (nextStep < autoSteps.Count)
                             {
-                                if (_runners.TryGetValue(step.Base, out var baseRunner))
-                                    baseRunner.Stop();
-                                _runners = _runners
-                                    .Where(kv => kv.Key != step.Base).ToDictionary(
-                                        kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
-                            }
-                            if (!keepTwin && step.TwinLines != null)
-                            {
+                                var keepTwin = step.TwinLines != null &&
+                                    lastSeen.TryGetValue(step.TwinName, out var tw) &&
+                                    tw.Failed == null && tw.Progress() > 0;
+                                AppLog.I(TAG, $"Auto step {autoStep + 1} stalled at {stepBestPercent}%; " +
+                                    $"dropping {step.Base}, moving to step {nextStep + 1}" +
+                                    (keepTwin ? $" (keeping {step.TwinName})" : ""));
+                                AppLog.Transport(sessionId, step.Base, 'W', TAG,
+                                    $"auto step {autoStep + 1} stalled at {stepBestPercent}% after " +
+                                    $"{AutoStaggerMs / 1000}s; starting step {nextStep + 1}");
+                                // Stop the stalled transport, and its twin only if the
+                                // twin did not prove anything itself.
                                 lock (RunnersLock)
                                 {
-                                    if (_runners.TryGetValue(step.TwinName, out var twinRunner))
-                                        twinRunner.Stop();
+                                    if (_runners.TryGetValue(step.Base, out var baseRunner))
+                                        baseRunner.Stop();
                                     _runners = _runners
-                                        .Where(kv => kv.Key != step.TwinName).ToDictionary(
+                                        .Where(kv => kv.Key != step.Base).ToDictionary(
                                             kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
                                 }
+                                if (!keepTwin && step.TwinLines != null)
+                                {
+                                    lock (RunnersLock)
+                                    {
+                                        if (_runners.TryGetValue(step.TwinName, out var twinRunner))
+                                            twinRunner.Stop();
+                                        _runners = _runners
+                                            .Where(kv => kv.Key != step.TwinName).ToDictionary(
+                                                kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+                                    }
+                                }
+                                autoStep = nextStep;
+                                StartAutoStep(autoStep);
                             }
-                            autoStep = nextStep;
-                            StartAutoStep(autoStep);
+                            // On the last step there is nothing to escalate to:
+                            // reset the clock so the outer timeout is measured
+                            // honestly, but leave the runners to keep trying.
+                            stepStartedAt = nowMs;
+                            stepBestPercent = -1;
                         }
-                        // On the last step there is nothing to escalate to: reset
-                        // the clock so the outer timeout is measured honestly, but
-                        // leave the runners to keep trying.
-                        stepStartedAt = nowMs;
-                        stepBestPercent = -1;
                     }
                 }
 

@@ -209,6 +209,17 @@ public static partial class ParallelTorManager
     public const long AutoStaggerMs = 10_000L;
 
     /// <summary>
+    /// Past this percentage, a quiet step is no longer escalated.
+    ///
+    /// A step that has reached half way has proved it is on a path that works, and
+    /// the rest of its bootstrap is the Tor network taking its time rather than the
+    /// transport being blocked. Ten silent seconds there is not a stall, so the step
+    /// is held and left to finish instead of being dropped for the next transport.
+    /// Below it, silence still means "try the next one".
+    /// </summary>
+    public const int HoldPercent = 50;
+
+    /// <summary>
     /// One step of auto's escalation: a transport, its own memory twin, and whether
     /// that twin exists at all.
     ///
