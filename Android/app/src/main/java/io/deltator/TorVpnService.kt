@@ -877,7 +877,7 @@ class TorVpnService : VpnService() {
             startForeground(
                 NOTIFICATION_ID,
                 withStateActions(
-                    buildNotification("Proxy ready \u00b7 $endpoint", progress = false)
+                    baseBuilder("Proxy ready \u00b7 $endpoint", progress = false)
                 ).build()
             )
             lastRenderedText = ""
@@ -936,7 +936,7 @@ class TorVpnService : VpnService() {
         startForeground(
             NOTIFICATION_ID,
             withStateActions(
-                buildNotification("Connected via ${w.name} \u00b7 Tor Network", progress = false)
+                baseBuilder("Connected via ${w.name} \u00b7 Tor Network", progress = false)
             ).build()
         )
         lastRenderedText = ""
@@ -2070,8 +2070,20 @@ class TorVpnService : VpnService() {
         }
     }
 
-    private fun buildNotification(text: String, progress: Boolean, progressValue: Int = 0): Notification {
-        return NotificationCompat.Builder(this, CHANNEL_VPN_STATUS)
+    /**
+     * The notification builder every status post starts from.
+     *
+     * Split out from [buildNotification] so a caller that also wants the state
+     * actions can add them before the single `build()`: [withStateActions] takes a
+     * builder, not a finished Notification, and rebuilding one just to attach a
+     * button would rebuild the whole notification anyway.
+     */
+    private fun baseBuilder(
+        text: String,
+        progress: Boolean,
+        progressValue: Int = 0
+    ): NotificationCompat.Builder =
+        NotificationCompat.Builder(this, CHANNEL_VPN_STATUS)
             .setSmallIcon(R.drawable.ic_tor)
             .setContentTitle("DeltaTor")
             .setContentText(text)
@@ -2081,8 +2093,9 @@ class TorVpnService : VpnService() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setProgress(100, progressValue, progress)
-            .build()
-    }
+
+    private fun buildNotification(text: String, progress: Boolean, progressValue: Int = 0): Notification =
+        baseBuilder(text, progress, progressValue).build()
 
     /**
      * Post a notification and forget what the traffic line last rendered, because
@@ -2094,8 +2107,11 @@ class TorVpnService : VpnService() {
     }
 
     private fun updateNotification(text: String, progress: Boolean, progressValue: Int) {
+        // Through withStateActions so Stop/Start survive every repost, not only the
+        // traffic tick: this is what posts "Tor running - VPN off" after Stop VPN,
+        // which is exactly the state whose way back is the Start VPN action.
         postNotification(
-            withStateActions(buildNotification(text, progress, progressValue)).build()
+            withStateActions(baseBuilder(text, progress, progressValue)).build()
         )
     }
 
