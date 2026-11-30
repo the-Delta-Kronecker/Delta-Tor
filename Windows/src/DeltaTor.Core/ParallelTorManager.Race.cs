@@ -68,15 +68,15 @@ public static partial class ParallelTorManager
     /// basePort+MaxPortOffset, so a runner that wins can never hold the port
     /// the app needs to bind.
     ///
-    /// <paramref name="autoTransports"/> is the transports the user allows in
-    /// auto mode; ignored by every other mode, which always runs one transport.
+    /// <paramref name="autoTransports"/> is the auto transports in the user's
+    /// escalation order: position decides which transport auto tries first and
+    /// which next. In auto, each step races one transport together with its own
+    /// memory twin, and a step is dropped for the next when nothing in it has moved
+    /// for <see cref="AutoStaggerMs"/> (see <see cref="AutoStep"/>).
     /// <paramref name="onProgress"/> is called every <see cref="PollIntervalMs"/>
     /// with a live snapshot, including runners that have not finished starting.
     /// <paramref name="runMemory"/> false starts the chosen mode's runner alone
     /// (the log is still read, so what proves itself is still recorded).
-    /// <paramref name="copies"/> > 1 races that many independent copies of the one
-    /// <paramref name="autoTransports"/> is the auto transports in the user's
-    /// stagger order: position decides when each one starts (see AutoStaggerMs).
     /// An explicit <paramref name="plan"/> overrides the mode entirely -- an ordered
     /// list of transports, duplicates allowed -- which is what the first-run check
     /// passes ([webtunnel, webtunnel, obfs4]). Memory twins are not planned when a
@@ -159,29 +159,17 @@ public static partial class ParallelTorManager
                 { [TransportCombined] = combinedLines }
             : fetched;
 
-        // The memory runner, in the two shapes it can take:
-        //  - auto with several transports: one mixed runner over every pool
-        //  - a single selected transport: a twin of that very transport
+        // The memory runner, for the single-mode paths only. Auto does not use either
+        // shape: it races each transport together with its own memory twin, one
+        // transport at a time (see the AutoStep machinery further down).
         // Direct and custom mode have no memory twin. With runMemory off there
         // is no memory runner in any shape.
-        string? singleTransport =
-            mode == TransportAuto && autoNames.Count == 1 ? autoNames[0] :
-            TwinnedModes.Contains(mode) ? mode : null;
-        var mixedMemoryLines =
-            mode == TransportAuto && autoNames.Count > 1 && runMemory
-                ? BridgeMemory.BridgeLinesFor(lines)
-                : null;
+        string? singleTransport = TwinnedModes.Contains(mode) ? mode : null;
         var twinMemoryLines =
             runMemory && singleTransport != null
                 ? BridgeMemory.BridgeLinesFor(lines, singleTransport)
                 : null;
         var twinName = singleTransport != null ? MemoryNameFor(singleTransport) : null;
-        if (mixedMemoryLines != null)
-        {
-            var n = SplitLines(mixedMemoryLines).Count(l => !string.IsNullOrWhiteSpace(l));
-            AppLog.I(TAG, $"Memory runner: {n} proven bridge(s) available");
-            AppLog.Transport(sessionId, TransportMemory, 'I', TAG, $"reusing {n} previously proven bridge(s)");
-        }
         if (twinMemoryLines != null && twinName != null)
         {
             var n = SplitLines(twinMemoryLines).Count(l => !string.IsNullOrWhiteSpace(l));
@@ -198,10 +186,27 @@ public static partial class ParallelTorManager
             AppLog.I(TAG, "Memory runner: off by choice, racing the selected mode only");
             AppLog.I(TAG, "Memory runner: proven bridges from this connect are still recorded");
         }
-        else if (mixedMemoryLines == null && twinMemoryLines == null)
-        {
-            AppLog.I(TAG, "Memory runner: nothing proven yet for this mode, racing without it");
-        }
+
+        // Auto's steps: one per ticked transport, in the user's order, and each step is
+        // the transport plus its own memory twin. Only step 0 is planned up front;
+        // the race promotes to the next step when the current one stops making
+        // progress (see the poll loop).
+        var autoSteps = mode == TransportAuto && plan == null
+            ? autoNames.Select(baseName =>
+            {
+                var twinLines = runMemory
+                    ? BridgeMemory.BridgeLinesFor(lines, baseName)
+                    : null;
+                return new AutoStep(
+                    Base: baseName,
+                    BaseLines: lines.TryGetValue(baseName, out var bl) ? bl : "",
+                    TwinName: MemoryNameFor(baseName),
+                    // A twin with no proven bridges is simply absent: the step is the
+                    // transport alone. That is what keeps a fresh install (empty
+                    // pools) from failing at start-up.
+                    TwinLines: string.IsNullOrWhiteSpace(twinLines) ? null : twinLines);
+            }).ToList()
+            : new List<AutoStep>();
 
         // basePort belongs to the app's bridge, so the runners start above it.
         var allPorts = RunnerPorts(basePort);
@@ -228,8 +233,9 @@ public static partial class ParallelTorManager
         {
             switch (mode)
             {
+                // Auto plans nothing here: its runners come from the step the race
+                // is on, promoted as the race escalates.
                 case TransportAuto:
-                    foreach (var name in autoNames) Plan(name);
                     break;
                 case TransportFresh:
                 case TransportCombined:
@@ -243,10 +249,6 @@ public static partial class ParallelTorManager
                 case TransportDirect:
                     plans.Add(new KeyValuePair<string, string>(TransportDirect, ""));
                     break;
-            }
-            if (mixedMemoryLines != null)
-            {
-                plans.Add(new KeyValuePair<string, string>(TransportMemory, mixedMemoryLines));
             }
             if (twinMemoryLines != null && twinName != null)
             {
@@ -271,12 +273,6 @@ public static partial class ParallelTorManager
                 .ToDictionary(x => x.Key, x => x.Port, StringComparer.Ordinal)
             : new Dictionary<string, int>(allPorts, StringComparer.Ordinal);
 
-        if (plans.Count == 0)
-        {
-            StopAll();
-            throw new InvalidOperationException($"No bridges available for {mode}");
-        }
-
         // Every attempt gets its own order, per runner -- except the memory
         // runners, which keep the order the pool already has. The order means
         // nothing to Tor, which tries them in turn until one works, but it means
@@ -295,10 +291,12 @@ public static partial class ParallelTorManager
 
         var gen = BeginRunners();
 
-        // One runner's start, so the sequential and parallel paths cannot drift apart.
-        void StartRunner(string name, string bridgeLines)
+        // One runner's start, so every path below cannot drift apart. The port is
+        // passed in rather than looked up, because auto's runners are not in the
+        // fixed map until they are started.
+        void StartRunner(string name, string bridgeLines, int port)
         {
-            var runner = new TorRunner(name, portsForPlans[name], bridgeLines);
+            var runner = new TorRunner(name, port, bridgeLines);
             lock (RunnersLock)
             {
                 // Copy-on-write: a reader iterating a published snapshot never
@@ -323,47 +321,108 @@ public static partial class ParallelTorManager
             }
         }
 
-        // Whether this race starts its runners staggered rather than together. Auto with
-        // several ticked transports does: see AutoStaggerMs. Everything else -- every
-        // single-plan mode, and an explicit plan like the check's -- starts together.
-        var staggered = plan == null && mode == TransportAuto && autoNames.Count > 1;
+        var isAuto = mode == TransportAuto && plan == null;
 
-        // Auto's staggered queue: the transports still waiting their turn, in order,
-        // and when the next one is due. Empty for every other shape.
-        var staggerQueue = new Queue<KeyValuePair<string, string>>();
-        var nextStaggerAt = 0L;
+        if (plan != null || !isAuto)
+        {
+            // Everything except auto plans its runners up front and starts them
+            // together -- the check's webtunnel x2 + obfs4, and every single mode.
+            // Starting them one after another would serialise the slowest part (each
+            // Start() waits for its lyrebird to register), so they go on their own
+            // threads.
+            if (plans.Count == 0)
+            {
+                StopAll();
+                throw new InvalidOperationException($"No bridges available for {mode}");
+            }
+            if (preparedPlans.Count == 1)
+            {
+                var only = preparedPlans[0];
+                StartRunner(only.Key, only.Value, portsForPlans[only.Key]);
+            }
+            else
+            {
+                var starters = preparedPlans
+                    .Select(p => new Thread(
+                        () => StartRunner(p.Key, p.Value, portsForPlans[p.Key])) { IsBackground = true })
+                    .ToList();
+                starters.ForEach(t => t.Start());
+                starters.ForEach(t => t.Join());
+            }
+        }
 
-        if (staggered && preparedPlans.Count > 0)
+        // Auto's escalation state. [autoStep] indexes [autoSteps]; the runners of
+        // the current step are the ones in the map. [stepStartedAt] and
+        // [stepBestPercent] are what "no progress for ten seconds" is measured
+        // against, so a step is only dropped when it genuinely stalls.
+        var autoStep = 0;
+        var stepStartedAt = 0L;
+        var stepBestPercent = -1;
+
+        // Start auto step [index]: its transport and its memory twin, together.
+        void StartAutoStep(int index)
         {
-            // Auto starts its transports one at a time, AutoStaggerMs apart, in the
-            // order the user arranged them. The first gets the network to itself for
-            // that window: on a censored network several Tor cores competing for the
-            // same working paths is how none of them settles. The later starters are
-            // queued, not skipped -- each fires only if the race is still running, so
-            // a transport that reaches 100% inside the window wins outright and the
-            // queued ones never start.
-            StartRunner(preparedPlans[0].Key, preparedPlans[0].Value);
-            for (var i = 1; i < preparedPlans.Count; i++) staggerQueue.Enqueue(preparedPlans[i]);
-            nextStaggerAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + AutoStaggerMs;
+            if (index < 0 || index >= autoSteps.Count) return;
+            var step = autoSteps[index];
+            AppLog.I(TAG, $"Auto step {index + 1}/{autoSteps.Count}: {step.Base}" +
+                (step.TwinLines != null ? $" + {step.TwinName}" : " (no memory twin)"));
+            AppLog.Transport(sessionId, step.Base, 'I', TAG,
+                $"auto step {index + 1}/{autoSteps.Count}: starting with" +
+                (step.TwinLines != null ? " its memory twin" : " no memory twin"));
+            // Ports come from the low end of the reserved range, skipping any a
+            // runner carried over from the previous step is still holding: a memory
+            // twin that was kept is still listening, so handing its port to the new
+            // transport would kill one of them.
+            HashSet<int> taken;
+            lock (RunnersLock) taken = _runners.Values.Select(r => r.TorSocksPort).ToHashSet();
+            var nextPort = basePort + 1;
+            int Claim()
+            {
+                while (taken.Contains(nextPort)) nextPort++;
+                return nextPort++;
+            }
+            var basePortForStep = Claim();
+            var baseLines = Shuffled(step.BaseLines);
+            // Recorded like any other race, so a link-loss recovery can rebuild this
+            // exact runner on its exact port without a full reconnect. Auto never
+            // goes through the up-front plan block that normally fills these.
+            _lastPlans = new Dictionary<string, string>(_lastPlans, StringComparer.Ordinal)
+            {
+                [step.Base] = baseLines
+            };
+            _lastPorts = new Dictionary<string, int>(_lastPorts, StringComparer.Ordinal)
+            {
+                [step.Base] = basePortForStep
+            };
+            StartRunner(step.Base, baseLines, basePortForStep);
+            if (step.TwinLines != null)
+            {
+                var twinPort = Claim();
+                var twinBody = MemoryRunnerLinesOf(step.TwinLines);
+                _lastPlans = new Dictionary<string, string>(_lastPlans, StringComparer.Ordinal)
+                {
+                    [step.TwinName] = twinBody
+                };
+                _lastPorts = new Dictionary<string, int>(_lastPorts, StringComparer.Ordinal)
+                {
+                    [step.TwinName] = twinPort
+                };
+                StartRunner(step.TwinName, twinBody, twinPort);
+            }
+            stepStartedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            stepBestPercent = -1;
         }
-        else if (plan != null || preparedPlans.Count > 1)
+
+        // Auto with no transports to try is a real failure, not an empty race.
+        if (isAuto && autoSteps.Count == 0)
         {
-            // An explicit plan (the check's webtunnel x2 + obfs4) races its
-            // transports together, and they have to *start* together: starting them
-            // one after another serialises the part that is slowest -- each Start()
-            // waits for its lyrebird to register -- and by the time the second had
-            // its Tor process up the first was already racing ahead, which the check
-            // read as a failure.
-            var starters = preparedPlans
-                .Select(p => new Thread(() => StartRunner(p.Key, p.Value)) { IsBackground = true })
-                .ToList();
-            starters.ForEach(t => t.Start());
-            starters.ForEach(t => t.Join());
+            StopAll();
+            throw new InvalidOperationException("No transports selected for auto");
         }
-        else
-        {
-            foreach (var (name, bridgeLines) in preparedPlans) StartRunner(name, bridgeLines);
-        }
+
+        // Auto starts its first step now: the first transport and its memory twin
+        // side by side. Every later step waits for the escalation decision below.
+        if (isAuto) StartAutoStep(0);
 
         // Runners already proven in an earlier poll, so two runners finishing
         // in the same tick both contribute their bridges to the memory.
@@ -377,22 +436,6 @@ public static partial class ParallelTorManager
             while (true)
             {
                 CheckGeneration(gen);
-
-                // Auto's next staggered transport is due: start it now, before the
-                // snapshot is taken, so this tick already reports it. StartRunner
-                // blocks until its lyrebird has registered, which is fine -- the
-                // ones already running are unaffected, and the whole point of the
-                // stagger is that they get this window alone.
-                if (staggerQueue.Count > 0 &&
-                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= nextStaggerAt)
-                {
-                    var nextS = staggerQueue.Dequeue();
-                    nextStaggerAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + AutoStaggerMs;
-                    AppLog.I(TAG, $"Auto stagger: starting {nextS.Key}");
-                    AppLog.Transport(sessionId, nextS.Key, 'I', TAG,
-                        $"staggered start {AutoStaggerMs / 1000}s after the previous transport");
-                    StartRunner(nextS.Key, nextS.Value);
-                }
 
                 lock (RunnersLock)
                 {
@@ -438,11 +481,81 @@ public static partial class ParallelTorManager
                     return winner;
                 }
 
+                // Auto's escalation. The current step is the transport and its memory
+                // twin; if nothing in it has made progress for AutoStaggerMs, the
+                // transport is dropped and the next step starts -- but a memory twin
+                // that already proved itself stays up, because dropping a runner that
+                // is still climbing throws away the one thing that was working.
+                // "Progress" is any runner in the step beating its own best
+                // percentage, so a slow-but-moving bootstrap keeps its step.
+                if (isAuto)
+                {
+                    var best = lastSeen.Values
+                        .Where(r => r.Failed == null)
+                        .Select(r => r.Progress())
+                        .DefaultIfEmpty(-1)
+                        .Max();
+                    var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    if (best > stepBestPercent)
+                    {
+                        stepBestPercent = best;
+                        stepStartedAt = nowMs;
+                    }
+                    else if (nowMs - stepStartedAt >= AutoStaggerMs)
+                    {
+                        var step = autoSteps[autoStep];
+                        var nextStep = autoStep + 1;
+                        if (nextStep < autoSteps.Count)
+                        {
+                            var keepTwin = step.TwinLines != null &&
+                                lastSeen.TryGetValue(step.TwinName, out var tw) &&
+                                tw.Failed == null && tw.Progress() > 0;
+                            AppLog.I(TAG, $"Auto step {autoStep + 1} stalled at {stepBestPercent}%; " +
+                                $"dropping {step.Base}, moving to step {nextStep + 1}" +
+                                (keepTwin ? $" (keeping {step.TwinName})" : ""));
+                            AppLog.Transport(sessionId, step.Base, 'W', TAG,
+                                $"auto step {autoStep + 1} stalled at {stepBestPercent}% after " +
+                                $"{AutoStaggerMs / 1000}s; starting step {nextStep + 1}");
+                            // Stop the stalled transport, and its twin only if the twin
+                            // did not prove anything itself.
+                            lock (RunnersLock)
+                            {
+                                if (_runners.TryGetValue(step.Base, out var baseRunner))
+                                    baseRunner.Stop();
+                                _runners = _runners
+                                    .Where(kv => kv.Key != step.Base).ToDictionary(
+                                        kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+                            }
+                            if (!keepTwin && step.TwinLines != null)
+                            {
+                                lock (RunnersLock)
+                                {
+                                    if (_runners.TryGetValue(step.TwinName, out var twinRunner))
+                                        twinRunner.Stop();
+                                    _runners = _runners
+                                        .Where(kv => kv.Key != step.TwinName).ToDictionary(
+                                            kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+                                }
+                            }
+                            autoStep = nextStep;
+                            StartAutoStep(autoStep);
+                        }
+                        // On the last step there is nothing to escalate to: reset
+                        // the clock so the outer timeout is measured honestly, but
+                        // leave the runners to keep trying.
+                        stepStartedAt = nowMs;
+                        stepBestPercent = -1;
+                    }
+                }
+
                 var live = lastSeen.Values.Count(r => r.Failed == null);
-                // A staggered queue means transports are still waiting their turn:
-                // the ones that started and failed are not the whole plan yet, so
-                // this is not "all transports failed" until the queue is empty.
-                if (live == 0 && staggerQueue.Count == 0)
+                // Only a step that has nothing left in it and no step after it is a
+                // real "everything failed": earlier failures are expected while auto
+                // still has transports to try.
+                var autoExhausted = isAuto &&
+                    autoStep >= autoSteps.Count - 1 &&
+                    lastSeen.Values.All(r => r.Failed != null);
+                if (live == 0 && (!isAuto || autoExhausted))
                 {
                     var details = string.Join(", ", lastSeen.Values.Select(r => $"{r.Name}={r.Failed}"));
                     foreach (var r in lastSeen.Values)

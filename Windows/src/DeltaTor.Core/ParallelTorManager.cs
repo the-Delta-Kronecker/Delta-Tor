@@ -198,16 +198,30 @@ public static partial class ParallelTorManager
     public const int MaxPortOffset = 15;
 
     /// <summary>
-    /// How long auto waits between starting one transport and the next.
+    /// How long auto waits on one step before dropping it.
     ///
-    /// Ten seconds, because that is roughly how long a Tor core needs to either
-    /// climb past the first directory fetch or prove it is stuck: giving the first
-    /// transport that window alone is what lets it settle on a censored network,
-    /// where several cores competing for the same working paths is how none of them
-    /// finishes. A transport that reaches 100% inside the window wins the race
-    /// outright and the queued ones never start.
+    /// Ten seconds is roughly how long a Tor core needs to either climb past the
+    /// first directory fetch or prove it is stuck. Auto gives each transport (and
+    /// its memory twin) that window; if neither moved a single percent in it, the
+    /// transport is dropped and the next step starts. A step that is climbing keeps
+    /// its window -- the clock only runs out on a step that has gone quiet.
     /// </summary>
     public const long AutoStaggerMs = 10_000L;
+
+    /// <summary>
+    /// One step of auto's escalation: a transport, its own memory twin, and whether
+    /// that twin exists at all.
+    ///
+    /// <see cref="TwinLines"/> is null when the pool for <see cref="Base"/> has
+    /// nothing proven yet, which is always the case on a fresh install. That is not
+    /// an error: the step is then the transport alone, and nothing downstream may
+    /// assume the twin is there.
+    /// </summary>
+    public sealed record AutoStep(
+        string Base,
+        string BaseLines,
+        string TwinName,
+        string? TwinLines);
 
     /// <summary>Split any text into lines the way Kotlin's lineSequence() does (\r\n, \n, \r).</summary>
     public static string[] SplitLines(string text) =>

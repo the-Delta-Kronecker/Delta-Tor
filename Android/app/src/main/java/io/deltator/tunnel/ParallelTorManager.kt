@@ -219,16 +219,31 @@ object ParallelTorManager {
     val TWINNED_MODES: Set<String> = BRIDGE_SOURCES.keys + TRANSPORT_COMBINED
 
     /**
-     * How long auto waits between starting one transport and the next.
+     * How long auto waits on one step before dropping it, and how long the first-run
+     * check's rounds are capped at.
      *
-     * Ten seconds, because that is roughly how long a Tor core needs to either
-     * climb past the first directory fetch or prove it is stuck: giving the first
-     * transport that window alone is what lets it settle on a censored network,
-     * where several cores competing for the same working paths is how none of them
-     * finishes. A transport that reaches 100% inside the window wins the race
-     * outright and the queued ones never start.
+     * Ten seconds is roughly how long a Tor core needs to either climb past the first
+     * directory fetch or prove it is stuck. Auto gives each transport (and its memory
+     * twin) that window; if neither moved a single percent in it, the transport is
+     * dropped and the next step starts. A step that is climbing keeps its window --
+     * the clock only runs out on a step that has gone quiet.
      */
     private const val STAGGER_MS = 10_000L
+
+    /**
+     * One step of auto's escalation: a transport, its own memory twin, and whether
+     * that twin exists at all.
+     *
+     * [twinLines] is null when the pool for [base] has nothing proven yet, which is
+     * always the case on a fresh install. That is not an error: the step is then the
+     * transport alone, and nothing downstream may assume the twin is there.
+     */
+    private data class AutoStep(
+        val base: String,
+        val baseLines: String,
+        val twinName: String,
+        val twinLines: String?
+    )
 
     fun bundledAssetName(url: String): String = url.substringAfterLast('/')
 
@@ -442,24 +457,13 @@ object ParallelTorManager {
         //
         // With runMemory off there is no memory runner in any shape, so a connect
         // is exactly the mode that was chosen and one runner's worth of bridges.
-        val singleTransport: String? = when {
-            mode == TRANSPORT_AUTO && autoNames.size == 1 -> autoNames.first()
-            mode in TWINNED_MODES -> mode
-            else -> null
-        }
-        val mixedMemoryLines = if (mode == TRANSPORT_AUTO && autoNames.size > 1 && runMemory) {
-            BridgeMemory.bridgeLinesFor(context, lines)
-        } else {
-            null
-        }
+        // Auto does not use either shape below: it races each transport together
+        // with its own memory twin, one transport at a time (see the steps built
+        // further down). Both remain for the single-mode paths.
+        val singleTransport: String? = if (mode in TWINNED_MODES) mode else null
         val twinMemoryLines =
             if (runMemory) singleTransport?.let { BridgeMemory.bridgeLinesFor(context, lines, it) } else null
         val twinName = singleTransport?.let { memoryNameFor(it) }
-        if (mixedMemoryLines != null) {
-            val n = mixedMemoryLines.lines().count { it.isNotBlank() }
-            Log.i(TAG, "Memory runner: $n proven bridge(s) available")
-            Log.transport(sessionId, TRANSPORT_MEMORY, 'I', TAG, "reusing $n previously proven bridge(s)")
-        }
         if (twinMemoryLines != null && twinName != null) {
             val n = twinMemoryLines.lines().count { it.isNotBlank() }
             Log.i(TAG, "Memory twin: $n proven $singleTransport bridge(s) for $twinName")
@@ -475,8 +479,30 @@ object ParallelTorManager {
             // through a remembered bridge is gone.
             Log.i(TAG, "Memory runner: off by choice, racing the selected mode only")
             Log.i(TAG, "Memory runner: proven bridges from this connect are still recorded")
-        } else if (mixedMemoryLines == null && twinMemoryLines == null) {
-            Log.i(TAG, "Memory runner: nothing proven yet for this mode, racing without it")
+        }
+
+        // Auto's steps: one per ticked transport, in the user's order, and each step is
+        // the transport plus its own memory twin. They are not all planned up front:
+        // only step 0 is built here, and the race promotes to the next step when the
+        // current one stops making progress (see the poll loop). Building the twin's
+        // lines needs the transport's own pool, which is read here once per step.
+        val autoSteps = if (mode == TRANSPORT_AUTO && plan == null) {
+            autoNames.map { base ->
+                val twin = memoryNameFor(base)
+                val twinLines = if (runMemory) BridgeMemory.bridgeLinesFor(context, lines, base) else null
+                AutoStep(
+                    base = base,
+                    baseLines = lines[base] ?: "",
+                    twinName = twin,
+                    // A twin with no proven bridges is simply absent: the step is the
+                    // transport alone, and nothing downstream assumes the twin
+                    // exists. That is what keeps a fresh install (empty pools) from
+                    // failing at start-up.
+                    twinLines = twinLines?.takeIf { it.isNotBlank() }
+                )
+            }
+        } else {
+            emptyList()
         }
 
         // basePort belongs to the app's TUN bridge, so the runners start above it.
@@ -498,7 +524,9 @@ object ParallelTorManager {
                 }
             } else {
                 when (mode) {
-                    TRANSPORT_AUTO -> autoNames.forEach { name -> add(name to (lines[name] ?: "")) }
+                    // Auto plans nothing here: its runners come from the step the
+                    // race is on, promoted as the race escalates.
+                    TRANSPORT_AUTO -> {}
                     TRANSPORT_FRESH -> add(TRANSPORT_FRESH to (lines[TRANSPORT_FRESH] ?: ""))
                     TRANSPORT_COMBINED -> add(TRANSPORT_COMBINED to (lines[TRANSPORT_COMBINED] ?: ""))
                     TRANSPORT_VANILLA -> add(TRANSPORT_VANILLA to (lines[TRANSPORT_VANILLA] ?: ""))
@@ -509,9 +537,6 @@ object ParallelTorManager {
                     TRANSPORT_MEEK_LITE -> add(TRANSPORT_MEEK_LITE to (lines[TRANSPORT_MEEK_LITE] ?: ""))
                     TRANSPORT_DIRECT -> add(TRANSPORT_DIRECT to "")
                     TRANSPORT_CUSTOM -> add(TRANSPORT_CUSTOM to (lines[TRANSPORT_CUSTOM] ?: ""))
-                }
-                if (mixedMemoryLines != null) {
-                    add(TRANSPORT_MEMORY to mixedMemoryLines)
                 }
                 if (twinMemoryLines != null && twinName != null) {
                     add(twinName to twinMemoryLines)
@@ -537,38 +562,15 @@ object ParallelTorManager {
             allPorts
         }
 
-        if (plans.isEmpty()) {
-            stopAll()
-            throw RuntimeException("No bridges available for $mode")
-        }
-
-        // Every attempt gets its own order, per runner -- except the memory runners,
-        // which keep the order the pool already has. The order means nothing to Tor,
-        // which tries them in turn until one works, but it means something to the
-        // network: the first bridge in the list is the one every attempt reaches
-        // first, so a list whose order never changes means every attempt starts in
-        // the same place. If that place is blocked, the app pays the same timeout
-        // again and again while a bridge that works sits one line further down. A
-        // new order each time gives the whole list its turn over a few attempts.
-        val preparedPlans = plans.map { (name, bridgeLines) ->
-            if (isMemoryRunner(name)) name to memoryRunnerLines(bridgeLines)
-            else name to shuffled(bridgeLines)
-        }
-
-        val planNames = plans.map { it.first }.toSet()
-        lastPlans = plans.toMap()
-        lastPorts = portsForPlans.filterKeys { it in planNames }
-
-        val gen = beginRunners()
-
-        // One runner's start, so the sequential and parallel paths below cannot
-        // drift apart.
-        fun startRunner(name: String, bridgeLines: String) {
+        // One runner's start, so every path below cannot drift apart. The port is passed
+        // in rather than looked up, because auto's runners are not in the fixed map
+        // until they are started.
+        fun startRunner(name: String, bridgeLines: String, port: Int) {
             val runner = TorRunner(
                 context,
                 name,
-                portsForPlans.getValue(name),
-                dnsPortFor(portsForPlans.getValue(name)),
+                port,
+                dnsPortFor(port),
                 bridgeLines
             )
             synchronized(runnersLock) { runners[name] = runner }
@@ -585,43 +587,110 @@ object ParallelTorManager {
             }
         }
 
-        // Whether this race starts its runners staggered rather than together. Auto
-        // with several ticked transports does: see STAGGER_MS. Everything else --
-        // every single-plan mode, and an explicit plan like the check's -- starts
-        // them all at once.
-        val staggered = plan == null && mode == TRANSPORT_AUTO && autoNames.size > 1
+        // Bumped whenever a stop or a newer connect empties the runner map, which
+        // makes auto's poll loop unwind instead of reading an empty snapshot it did
+        // not expect.
+        val gen = beginRunners()
 
-        // Auto's staggered queue: the transports still waiting their turn, in order,
-        // and when the next one is due. Empty for every other shape.
-        var staggerQueue = emptyList<Pair<String, String>>()
-        var nextStaggerAt = 0L
-
-        if (staggered) {
-            // Auto starts its transports one at a time, STAGGER_MS apart, in the
-            // order the user arranged them. The first gets the network to itself
-            // for that window: on a censored network several Tor cores competing
-            // for the same handful of working paths is how none of them settles.
-            // The later starters are queued, not skipped -- each fires only if the
-            // race is still running, so a transport that connects at 100% in the
-            // first ten seconds stops the ones behind it from ever starting.
-            startRunner(preparedPlans.first().first, preparedPlans.first().second)
-            staggerQueue = preparedPlans.drop(1).map { it.first to it.second }
-            nextStaggerAt = System.currentTimeMillis() + STAGGER_MS
-        } else if (plan != null || preparedPlans.size > 1) {
-            // An explicit plan (the check's webtunnel x2 + obfs4) races its
-            // transports together, and they have to *start* together: starting them
-            // one after another serialises the part that is slowest -- each start()
-            // waits up to ten seconds for lyrebird's CMETHODS DONE -- and by the
-            // time the second had its Tor process up the first was already racing
-            // ahead, which the check read as a failure. This is also the shape auto
-            // uses when it resolves to several transports without staggering.
-            val starters = preparedPlans.map { (name, bridgeLines) ->
-                Thread({ startRunner(name, bridgeLines) }, "race-start-$name")
-                    .also { it.start() }
+        if (plan != null || mode != TRANSPORT_AUTO) {
+            // Everything except auto plans its runners up front and starts them
+            // together -- the check's webtunnel x2 + obfs4, and every single mode.
+            // Starting them one after another would serialise the slowest part (each
+            // start() waits up to ten seconds for lyrebird's CMETHODS DONE), so they
+            // go on their own threads.
+            if (plans.isEmpty()) {
+                stopAll()
+                throw RuntimeException("No bridges available for $mode")
             }
-            starters.forEach { it.join() }
-        } else {
-            preparedPlans.forEach { (name, bridgeLines) -> startRunner(name, bridgeLines) }
+            val preparedPlans = plans.map { (name, bridgeLines) ->
+                if (isMemoryRunner(name)) name to memoryRunnerLines(bridgeLines)
+                else name to shuffled(bridgeLines)
+            }
+            lastPlans = plans.toMap()
+            lastPorts = portsForPlans.filterKeys { it in plans.map { p -> p.first }.toSet() }
+            if (preparedPlans.size == 1) {
+                val (onlyName, onlyLines) = preparedPlans.first()
+                startRunner(onlyName, onlyLines, portsForPlans.getValue(onlyName))
+            } else {
+                val starters = preparedPlans.map { (name, bridgeLines) ->
+                    Thread(
+                        { startRunner(name, bridgeLines, portsForPlans.getValue(name)) },
+                        "race-start-$name"
+                    ).also { it.start() }
+                }
+                starters.forEach { it.join() }
+            }
+        }
+
+        // Auto's escalation state. [autoStep] indexes [autoSteps]; the runners of
+        // the current step are the ones in the map. [stepStartedAt] and
+        // [stepBestPercent] are what "no progress for ten seconds" is measured
+        // against, so a step is only dropped when it genuinely stalls.
+        var autoStep = 0
+        var stepStartedAt = 0L
+        var stepBestPercent = -1
+
+        // Auto fills lastPlans/lastPorts per started runner (below), so clear them
+        // for this connect first: a recovery only ever wants the runners this race
+        // actually started, and a stale entry from a previous connect would let it
+        // rebuild a runner nobody is holding.
+        if (mode == TRANSPORT_AUTO && plan == null) {
+            lastPlans = emptyMap()
+            lastPorts = emptyMap()
+        }
+
+        /** Start auto step [index]: its transport and its memory twin, together. */
+        fun startAutoStep(index: Int) {
+            val step = autoSteps.getOrNull(index) ?: return
+            Log.i(TAG, "Auto step ${index + 1}/${autoSteps.size}: ${step.base}" +
+                if (step.twinLines != null) " + ${step.twinName}" else " (no memory twin)")
+            Log.transport(sessionId, step.base, 'I', TAG,
+                "auto step ${index + 1}/${autoSteps.size}: starting with" +
+                    (if (step.twinLines != null) " its memory twin" else " no memory twin"))
+            // Ports come from the low end of the reserved range, skipping any that a
+            // runner carried over from the previous step is still holding: a memory
+            // twin that was kept is still listening, so handing its port to the new
+            // transport would kill one of them. Copied under the lock so a concurrent
+            // stop cannot change the set mid-read.
+            val taken = synchronized(runnersLock) {
+                runners.values.map { it.torSocksPort }.toSet()
+            }
+            var next = basePort + 1
+            fun claimPort(): Int {
+                while (next in taken) next++
+                return next++
+            }
+            val basePort_ = claimPort()
+            val baseLines = shuffled(step.baseLines)
+            // Recorded like any other race, so a link-loss recovery can rebuild this
+            // exact runner on its exact port without a full reconnect. Auto never
+            // went through the up-front plan block that normally fills these, so
+            // without this a recovery of an auto winner would fail with "no cached
+            // bridges for ...".
+            lastPlans = lastPlans + (step.base to baseLines)
+            lastPorts = lastPorts + (step.base to basePort_)
+            startRunner(step.base, baseLines, basePort_)
+            if (step.twinLines != null) {
+                val twinPort = claimPort()
+                val twinBody = memoryRunnerLines(step.twinLines)
+                lastPlans = lastPlans + (step.twinName to twinBody)
+                lastPorts = lastPorts + (step.twinName to twinPort)
+                startRunner(step.twinName, twinBody, twinPort)
+            }
+            stepStartedAt = System.currentTimeMillis()
+            stepBestPercent = -1
+        }
+
+        // Auto with no transports to try is a real failure, not an empty race.
+        if (mode == TRANSPORT_AUTO && plan == null && autoSteps.isEmpty()) {
+            stopAll()
+            throw RuntimeException("No transports selected for auto")
+        }
+
+        // Auto starts its first step now: the first transport and its memory twin
+        // side by side. Every later step waits for the escalation decision below.
+        if (mode == TRANSPORT_AUTO && plan == null) {
+            startAutoStep(0)
         }
 
         // Runners already proven in an earlier poll, so two runners finishing in
@@ -630,26 +699,10 @@ object ParallelTorManager {
         var lastSeen = emptyMap<String, TorRunner>()
 
         val deadline = System.currentTimeMillis() + RACE_TIMEOUT_MS
+        val isAuto = mode == TRANSPORT_AUTO && plan == null
         try {
             while (true) {
                 checkGeneration(gen)
-
-                // Auto's next staggered transport is due: start it now, before the
-                // snapshot is taken, so this tick already reports it as a runner
-                // that exists. A start blocks until its lyrebird has registered,
-                // which is fine -- the ones already running are unaffected, and the
-                // whole point of the stagger is that they get this window alone.
-                if (staggerQueue.isNotEmpty() && System.currentTimeMillis() >= nextStaggerAt) {
-                    val (nName, nLines) = staggerQueue.first()
-                    staggerQueue = staggerQueue.drop(1)
-                    nextStaggerAt = System.currentTimeMillis() + STAGGER_MS
-                    Log.i(TAG, "Auto stagger: starting $nName")
-                    Log.transport(
-                        sessionId, nName, 'I', TAG,
-                        "staggered start ${STAGGER_MS / 1000}s after the previous transport"
-                    )
-                    startRunner(nName, nLines)
-                }
 
                 val snapshot = synchronized(runnersLock) { runners.toMap() }
                 lastSeen = snapshot
@@ -686,11 +739,62 @@ object ParallelTorManager {
                     return winner
                 }
 
+                // Auto's escalation. The current step is the transport and its
+                // memory twin; if nothing in it has made progress for STAGGER_MS,
+                // the transport is dropped and the next step starts -- but a memory
+                // twin that already proved itself stays up, because dropping a
+                // runner that is still climbing is throwing away the one thing that
+                // was working. "Progress" is any runner in the step beating its own
+                // best percentage, so a slow-but-moving bootstrap keeps its step.
+                if (isAuto) {
+                    val best = snapshot.values
+                        .filter { it.failed == null }
+                        .maxOfOrNull { it.progress() } ?: -1
+                    if (best > stepBestPercent) {
+                        stepBestPercent = best
+                        stepStartedAt = System.currentTimeMillis()
+                    } else if (System.currentTimeMillis() - stepStartedAt >= STAGGER_MS) {
+                        val step = autoSteps[autoStep]
+                        val next = autoStep + 1
+                        if (next < autoSteps.size) {
+                            val keepTwin = step.twinLines != null &&
+                                snapshot[step.twinName]?.let {
+                                    it.failed == null && it.progress() > 0
+                                } == true
+                            Log.i(TAG, "Auto step ${autoStep + 1} stalled at $stepBestPercent%; " +
+                                "dropping ${step.base}, moving to step ${next + 1}" +
+                                if (keepTwin) " (keeping ${step.twinName})" else "")
+                            Log.transport(sessionId, step.base, 'W', TAG,
+                                "auto step ${autoStep + 1} stalled at $stepBestPercent% after " +
+                                    "${STAGGER_MS / 1000}s; starting step ${next + 1}")
+                            // Stop the stalled transport, and its twin only if the
+                            // twin did not prove anything itself.
+                            synchronized(runnersLock) { runners[step.base]?.stop() }
+                            synchronized(runnersLock) { runners.remove(step.base) }
+                            if (!keepTwin && step.twinLines != null) {
+                                synchronized(runnersLock) { runners[step.twinName]?.stop() }
+                                synchronized(runnersLock) { runners.remove(step.twinName) }
+                            }
+                            autoStep = next
+                            startAutoStep(autoStep)
+                        }
+                        // On the last step there is nothing to escalate to: the
+                        // per-step clock still resets (so the timeout below is
+                        // measured honestly) but the runners are left to keep trying
+                        // until the outer race timeout.
+                        stepStartedAt = System.currentTimeMillis()
+                        stepBestPercent = -1
+                    }
+                }
+
                 val live = snapshot.values.count { it.failed == null }
-                // A staggered queue means transports are still waiting their turn:
-                // the ones that have started and failed are not the whole plan yet,
-                // so this is not "all transports failed" until the queue is empty.
-                if (live == 0 && staggerQueue.isEmpty()) {
+                // Only a step that has nothing left in it and no step after it is a
+                // real "everything failed": earlier failures are expected while auto
+                // still has transports to try.
+                val autoExhausted = isAuto &&
+                    (autoStep >= autoSteps.size - 1) &&
+                    snapshot.values.none { it.failed == null }
+                if (live == 0 && (!isAuto || autoExhausted)) {
                     val details = snapshot.values.joinToString(", ") { "${it.name}=${it.failed}" }
                     snapshot.values.forEach {
                         Log.transport(sessionId, it.name, 'E', TAG, "final: ${it.failed}")
