@@ -475,7 +475,7 @@ public static class BridgeRace
                 _currentSession,
                 Config.TransportMode,
                 Config.CustomBridges,
-                Config.AutoTransports,
+                Config.AutoTransportOrder,
                 Config.RunMemory,
                 onProgress: snapshot =>
                 {

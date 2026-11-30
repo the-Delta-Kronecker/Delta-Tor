@@ -75,19 +75,21 @@ public static partial class ParallelTorManager
     /// <paramref name="runMemory"/> false starts the chosen mode's runner alone
     /// (the log is still read, so what proves itself is still recorded).
     /// <paramref name="copies"/> > 1 races that many independent copies of the one
-    /// plan, each over the same merged list and each shuffled differently. The
-    /// first-run check asks for 3 so it explores one mode -- combined -- three
-    /// ways at once instead of betting the round on one ordering of it. Memory
-    /// twins are not planned when copies > 1.
+    /// <paramref name="autoTransports"/> is the auto transports in the user's
+    /// stagger order: position decides when each one starts (see AutoStaggerMs).
+    /// An explicit <paramref name="plan"/> overrides the mode entirely -- an ordered
+    /// list of transports, duplicates allowed -- which is what the first-run check
+    /// passes ([webtunnel, webtunnel, obfs4]). Memory twins are not planned when a
+    /// plan is given.
     /// </summary>
     public static TorRunner Race(
         int basePort,
         int sessionId,
         string transportMode,
         string customBridges,
-        IReadOnlySet<string> autoTransports,
+        IReadOnlyList<string> autoTransports,
         bool runMemory = true,
-        int copies = 1,
+        IReadOnlyList<string>? plan = null,
         Action<IReadOnlyDictionary<string, TorRunner>>? onProgress = null)
     {
         StopAll();
@@ -107,14 +109,21 @@ public static partial class ParallelTorManager
             throw new InvalidOperationException("No custom bridges provided");
         }
 
-        // Auto races exactly what the user ticked. A blank or fully stale set
-        // falls back to the full list so auto can never end up with nothing.
-        var autoNames = autoTransports.Where(t => AutoSources.Contains(t)).ToList();
+        // Auto races exactly what the user ticked, in the order they arranged it. A
+        // blank or fully stale list falls back to the default order. Kept as a List:
+        // the position is the stagger order.
+        var autoNames = autoTransports
+            .Where(t => AutoSources.Contains(t))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
         if (autoNames.Count == 0) autoNames = AutoSources.ToList();
 
         // Only the lists this mode actually needs are resolved, which keeps a
-        // direct connect from waiting on any download at all.
-        HashSet<string> needed = mode switch
+        // direct connect from waiting on any download at all. An explicit plan
+        // overrides the mode entirely.
+        HashSet<string> needed = plan != null
+            ? plan.Where(BRIDGE_SOURCES.ContainsKey).ToHashSet(StringComparer.Ordinal)
+            : mode switch
         {
             TransportAuto => autoNames.ToHashSet(StringComparer.Ordinal),
             TransportDirect or TransportCustom => new HashSet<string>(StringComparer.Ordinal),
@@ -199,17 +208,21 @@ public static partial class ParallelTorManager
         var plans = new List<KeyValuePair<string, string>>();
         void Plan(string name) =>
             plans.Add(new KeyValuePair<string, string>(name, lines.TryGetValue(name, out var l) ? l : ""));
-        if (copies > 1)
+        if (plan != null)
         {
-            // N independent copies of one plan, each over the same merged list,
-            // racing side by side. Used only by the first-run check, which
-            // explores the combined plan three ways at once rather than betting
-            // the whole check on one ordering of one list. Memory twins are
-            // deliberately not planned here: the check is about which path works
-            // now, not about the pool.
-            lines.TryGetValue(mode, out var content);
-            for (var i = 1; i <= copies; i++)
-                plans.Add(new KeyValuePair<string, string>(CopyName(mode, i), content ?? ""));
+            // An explicit plan: the transports the caller named, in that order,
+            // duplicates kept. A duplicate gets the `~N` copy name so its data
+            // directory and log file are its own (see CopySep), and BaseTransportOf
+            // strips that suffix so both copies still file their proven bridges
+            // under the real transport. Memory twins are not planned here.
+            var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var name in plan)
+            {
+                var n = seen.TryGetValue(name, out var c) ? c + 1 : 1;
+                seen[name] = n;
+                plans.Add(new KeyValuePair<string, string>(
+                    CopyName(name, n), lines.TryGetValue(name, out var l) ? l : ""));
+            }
         }
         else
         {
@@ -241,15 +254,18 @@ public static partial class ParallelTorManager
             }
         }
 
-        // Copies take their ports from the low end of the same reserved range
-        // every other runner uses: the check races these copies and nothing else,
-        // so the sockets are free, and their DnsPort (socks + DnsPortOffset) stays
-        // inside the reservation as long as copies stay well under it.
+        // Plans outside the fixed map (the check's duplicated webtunnel, which has
+        // no entry of its own) take ports from the low end of the same reserved
+        // range: the check races nothing else, so the sockets are free, and their
+        // DnsPort (socks + DnsPortOffset) stays inside the reservation as long as
+        // the plan stays well under it.
         var portsForPlans = new Dictionary<string, int>(allPorts, StringComparer.Ordinal);
-        if (copies > 1)
         {
             for (var i = 0; i < plans.Count; i++)
-                portsForPlans[plans[i].Key] = basePort + 1 + i;
+            {
+                if (!portsForPlans.ContainsKey(plans[i].Key))
+                    portsForPlans[plans[i].Key] = basePort + 1 + i;
+            }
         }
 
         if (plans.Count == 0)
@@ -304,15 +320,37 @@ public static partial class ParallelTorManager
             }
         }
 
-        if (copies > 1)
+        // Whether this race starts its runners staggered rather than together. Auto with
+        // several ticked transports does: see AutoStaggerMs. Everything else -- every
+        // single-plan mode, and an explicit plan like the check's -- starts together.
+        var staggered = plan == null && mode == TransportAuto && autoNames.Count > 1;
+
+        // Auto's staggered queue: the transports still waiting their turn, in order,
+        // and when the next one is due. Empty for every other shape.
+        var staggerQueue = new Queue<KeyValuePair<string, string>>();
+        var nextStaggerAt = 0L;
+
+        if (staggered && preparedPlans.Count > 0)
         {
-            // The copies are meant to bootstrap together, so they have to *start*
-            // together. Starting them one after another serialises the part that is
-            // slowest -- each Start() waits for its lyrebird to register -- and by
-            // the time the second copy had its Tor process up the first was already
-            // racing ahead; the check then read that as two failures. Started in
-            // parallel, all of them are live within one transport-startup and
-            // bootstrap as the side-by-side race they are.
+            // Auto starts its transports one at a time, AutoStaggerMs apart, in the
+            // order the user arranged them. The first gets the network to itself for
+            // that window: on a censored network several Tor cores competing for the
+            // same working paths is how none of them settles. The later starters are
+            // queued, not skipped -- each fires only if the race is still running, so
+            // a transport that reaches 100% inside the window wins outright and the
+            // queued ones never start.
+            StartRunner(preparedPlans[0].Key, preparedPlans[0].Value);
+            for (var i = 1; i < preparedPlans.Count; i++) staggerQueue.Enqueue(preparedPlans[i]);
+            nextStaggerAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + AutoStaggerMs;
+        }
+        else if (plan != null || preparedPlans.Count > 1)
+        {
+            // An explicit plan (the check's webtunnel x2 + obfs4) races its
+            // transports together, and they have to *start* together: starting them
+            // one after another serialises the part that is slowest -- each Start()
+            // waits for its lyrebird to register -- and by the time the second had
+            // its Tor process up the first was already racing ahead, which the check
+            // read as a failure.
             var starters = preparedPlans
                 .Select(p => new Thread(() => StartRunner(p.Key, p.Value)) { IsBackground = true })
                 .ToList();
@@ -336,6 +374,23 @@ public static partial class ParallelTorManager
             while (true)
             {
                 CheckGeneration(gen);
+
+                // Auto's next staggered transport is due: start it now, before the
+                // snapshot is taken, so this tick already reports it. StartRunner
+                // blocks until its lyrebird has registered, which is fine -- the
+                // ones already running are unaffected, and the whole point of the
+                // stagger is that they get this window alone.
+                if (staggerQueue.Count > 0 &&
+                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= nextStaggerAt)
+                {
+                    var nextS = staggerQueue.Dequeue();
+                    nextStaggerAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + AutoStaggerMs;
+                    AppLog.I(TAG, $"Auto stagger: starting {nextS.Key}");
+                    AppLog.Transport(sessionId, nextS.Key, 'I', TAG,
+                        $"staggered start {AutoStaggerMs / 1000}s after the previous transport");
+                    StartRunner(nextS.Key, nextS.Value);
+                }
+
                 lock (RunnersLock)
                 {
                     lastSeen = _runners;
@@ -381,7 +436,10 @@ public static partial class ParallelTorManager
                 }
 
                 var live = lastSeen.Values.Count(r => r.Failed == null);
-                if (live == 0)
+                // A staggered queue means transports are still waiting their turn:
+                // the ones that started and failed are not the whole plan yet, so
+                // this is not "all transports failed" until the queue is empty.
+                if (live == 0 && staggerQueue.Count == 0)
                 {
                     var details = string.Join(", ", lastSeen.Values.Select(r => $"{r.Name}={r.Failed}"));
                     foreach (var r in lastSeen.Values)

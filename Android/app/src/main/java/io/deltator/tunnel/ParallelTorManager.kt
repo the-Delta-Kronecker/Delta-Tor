@@ -218,6 +218,18 @@ object ParallelTorManager {
      */
     val TWINNED_MODES: Set<String> = BRIDGE_SOURCES.keys + TRANSPORT_COMBINED
 
+    /**
+     * How long auto waits between starting one transport and the next.
+     *
+     * Ten seconds, because that is roughly how long a Tor core needs to either
+     * climb past the first directory fetch or prove it is stuck: giving the first
+     * transport that window alone is what lets it settle on a censored network,
+     * where several cores competing for the same working paths is how none of them
+     * finishes. A transport that reaches 100% inside the window wins the race
+     * outright and the queued ones never start.
+     */
+    private const val STAGGER_MS = 10_000L
+
     fun bundledAssetName(url: String): String = url.substringAfterLast('/')
 
     private const val RACE_TIMEOUT_MS = 1_800_000L
@@ -327,19 +339,22 @@ object ParallelTorManager {
      * @param basePort the app's own TUN<->Tor bridge port. It is reserved and NOT
      *        handed to any runner: the runners take basePort+1 .. basePort+7, so a
      *        runner that wins can never hold the port the bridge needs to bind.
-     * @param autoTransports the transports the user allows in auto mode. Ignored by
-     *        every other mode, which always runs exactly one transport.
+     * @param autoTransports the transports auto mode may race, **in the user's
+     *        stagger order**. A list rather than a set because position decides when
+     *        each one starts (see [STAGGER_MS]); ignored by every other mode, which
+     *        always runs exactly one transport.
      * @param onProgress called every [POLL_INTERVAL_MS] with a live snapshot,
      *        including runners that have not finished starting yet.
      * @param runMemory whether to race the proven bridges as well. False starts
      *        the chosen mode's runner alone. It does not stop the log being read:
      *        whatever proves itself on this connect is still recorded into the
      *        pool for its transport, it just does not get raced for this one.
-     * @param copies how many independent copies of the one plan to race. 1 (the
-     *        default) is every normal connect. The first-run check asks for 3 so a
-     *        single mode -- combined -- is explored three ways at once, each copy
-     *        shuffled differently over the same merged list. Only meaningful with
-     *        a single-plan mode; memory twins are not raced when copies > 1.
+     * @param plan overrides what to race: an explicit list of transports, in the
+     *        order they should be started, duplicates allowed. Null (every normal
+     *        connect) builds the plan from [transportMode]. The first-run check
+     *        passes `[webtunnel, webtunnel, obfs4]` so it explores webtunnel two
+     *        ways at once with obfs4 beside them. When set, memory twins are not
+     *        raced: the check is about which path works now, not about the pool.
      */
     suspend fun race(
         context: Context,
@@ -347,9 +362,9 @@ object ParallelTorManager {
         sessionId: Int,
         transportMode: String,
         customBridges: String,
-        autoTransports: Set<String>,
+        autoTransports: List<String>,
         runMemory: Boolean = true,
-        copies: Int = 1,
+        plan: List<String>? = null,
         onProgress: (Map<String, TorRunner>) -> Unit
     ): TorRunner {
         stopAll()
@@ -369,18 +384,26 @@ object ParallelTorManager {
             throw RuntimeException("No custom bridges provided")
         }
 
-        // Auto races exactly what the user ticked. A blank or fully stale set
-        // falls back to the full list so auto can never end up with nothing.
-        val autoNames = autoTransports.filter { it in AUTO_SOURCES }.toList()
+        // Auto races exactly what the user ticked, in the order they arranged it. A
+        // blank or fully stale list falls back to the default order so auto can
+        // never end up with nothing. Kept as a List: the position is the stagger
+        // order, so collapsing it to a Set here would throw away the only thing
+        // that decides which transport starts first.
+        val autoNames = autoTransports
+            .filter { it in AUTO_SOURCES }
+            .distinct()
             .ifEmpty { AUTO_SOURCES.toList() }
 
         // Only the lists this mode actually needs are resolved, which keeps a
-        // direct connect from waiting on any download at all.
-        val needed = when (mode) {
-            TRANSPORT_AUTO -> autoNames.toSet()
-            TRANSPORT_DIRECT -> emptySet()
-            TRANSPORT_CUSTOM -> emptySet()
-            TRANSPORT_COMBINED -> COMBINED_SOURCES.toSet()
+        // direct connect from waiting on any download at all. An explicit plan
+        // overrides the mode entirely: the lists fetched are exactly the distinct
+        // transports it names.
+        val needed = when {
+            plan != null -> plan.filter { it in BRIDGE_SOURCES }.toSet()
+            mode == TRANSPORT_AUTO -> autoNames.toSet()
+            mode == TRANSPORT_DIRECT -> emptySet()
+            mode == TRANSPORT_CUSTOM -> emptySet()
+            mode == TRANSPORT_COMBINED -> COMBINED_SOURCES.toSet()
             else -> setOf(mode)
         }
         val fetched = if (mode == TRANSPORT_CUSTOM) {
@@ -459,15 +482,20 @@ object ParallelTorManager {
         // basePort belongs to the app's TUN bridge, so the runners start above it.
         val allPorts = runnerPorts(basePort)
         val plans = buildList {
-            if (copies > 1) {
-                // N independent copies of one plan, each over the same merged
-                // list, racing side by side. Used only by the first-run check,
-                // which explores the combined plan three ways at once rather than
-                // betting the whole check on one ordering of one list. Memory
-                // twins are deliberately not planned here: the check is about
-                // which path works now, not about the pool.
-                val content = lines[mode] ?: ""
-                for (i in 1..copies) add(copyName(mode, i) to content)
+            if (plan != null) {
+                // An explicit plan: the transports the caller named, in that order,
+                // duplicates kept. A duplicate gets the `~N` copy name so its data
+                // directory and log file are its own (see CopySep), and
+                // baseTransportOf strips that suffix so both copies still file their
+                // proven bridges under the real transport. Memory twins are
+                // deliberately not planned here: the check is about which path works
+                // now, not about the pool.
+                val seen = mutableMapOf<String, Int>()
+                for (name in plan) {
+                    val n = (seen[name] ?: 0) + 1
+                    seen[name] = n
+                    add(copyName(name, n) to (lines[name] ?: ""))
+                }
             } else {
                 when (mode) {
                     TRANSPORT_AUTO -> autoNames.forEach { name -> add(name to (lines[name] ?: "")) }
@@ -491,13 +519,17 @@ object ParallelTorManager {
             }
         }
 
-        // Copies take their ports from the low end of the same reserved range
-        // every other runner uses: the check races these copies and nothing else,
-        // so the sockets are free, and their DNSPort (socks + DNS_PORT_OFFSET)
-        // stays inside the reservation as long as copies stay well under 19.
-        val portsForPlans = if (copies > 1) {
-            val copyPorts = plans.mapIndexed { index, (name, _) -> name to basePort + 1 + index }
-            allPorts + copyPorts
+        // Plans outside the fixed map (the check's duplicated webtunnel, which has
+        // no entry of its own) take ports from the low end of the same reserved
+        // range: the check races nothing else, so the sockets are free, and their
+        // DNSPort (socks + DNS_PORT_OFFSET) stays inside the reservation as long as
+        // the plan stays well under 19 entries.
+        val portsForPlans = if (plans.any { it.first !in allPorts }) {
+            val extra = mutableMapOf<String, Int>()
+            plans.forEachIndexed { index, (name, _) ->
+                if (name !in allPorts && name !in extra) extra[name] = basePort + 1 + index
+            }
+            allPorts + extra
         } else {
             allPorts
         }
@@ -550,14 +582,36 @@ object ParallelTorManager {
             }
         }
 
-        if (copies > 1) {
-            // The copies are meant to bootstrap together, so they have to *start*
-            // together. Starting them one after another serialises the part that is
-            // slowest -- each start() waits up to ten seconds for lyrebird's
-            // CMETHODS DONE -- and by the time the second copy had its Tor process
-            // up the first was already racing ahead; the check then read that as two
-            // failures. Started in parallel, all three are live within one
-            // transport-startup and bootstrap as the side-by-side race they are.
+        // Whether this race starts its runners staggered rather than together. Auto
+        // with several ticked transports does: see STAGGER_MS. Everything else --
+        // every single-plan mode, and an explicit plan like the check's -- starts
+        // them all at once.
+        val staggered = plan == null && mode == TRANSPORT_AUTO && autoNames.size > 1
+
+        // Auto's staggered queue: the transports still waiting their turn, in order,
+        // and when the next one is due. Empty for every other shape.
+        var staggerQueue = emptyList<Pair<String, String>>()
+        var nextStaggerAt = 0L
+
+        if (staggered) {
+            // Auto starts its transports one at a time, STAGGER_MS apart, in the
+            // order the user arranged them. The first gets the network to itself
+            // for that window: on a censored network several Tor cores competing
+            // for the same handful of working paths is how none of them settles.
+            // The later starters are queued, not skipped -- each fires only if the
+            // race is still running, so a transport that connects at 100% in the
+            // first ten seconds stops the ones behind it from ever starting.
+            startRunner(preparedPlans.first().first, preparedPlans.first().second)
+            staggerQueue = preparedPlans.drop(1).map { it.first to it.second }
+            nextStaggerAt = System.currentTimeMillis() + STAGGER_MS
+        } else if (plan != null || preparedPlans.size > 1) {
+            // An explicit plan (the check's webtunnel x2 + obfs4) races its
+            // transports together, and they have to *start* together: starting them
+            // one after another serialises the part that is slowest -- each start()
+            // waits up to ten seconds for lyrebird's CMETHODS DONE -- and by the
+            // time the second had its Tor process up the first was already racing
+            // ahead, which the check read as a failure. This is also the shape auto
+            // uses when it resolves to several transports without staggering.
             val starters = preparedPlans.map { (name, bridgeLines) ->
                 Thread({ startRunner(name, bridgeLines) }, "race-start-$name")
                     .also { it.start() }
@@ -576,6 +630,24 @@ object ParallelTorManager {
         try {
             while (true) {
                 checkGeneration(gen)
+
+                // Auto's next staggered transport is due: start it now, before the
+                // snapshot is taken, so this tick already reports it as a runner
+                // that exists. A start blocks until its lyrebird has registered,
+                // which is fine -- the ones already running are unaffected, and the
+                // whole point of the stagger is that they get this window alone.
+                if (staggerQueue.isNotEmpty() && System.currentTimeMillis() >= nextStaggerAt) {
+                    val (nName, nLines) = staggerQueue.first()
+                    staggerQueue = staggerQueue.drop(1)
+                    nextStaggerAt = System.currentTimeMillis() + STAGGER_MS
+                    Log.i(TAG, "Auto stagger: starting $nName")
+                    Log.transport(
+                        sessionId, nName, 'I', TAG,
+                        "staggered start ${STAGGER_MS / 1000}s after the previous transport"
+                    )
+                    startRunner(nName, nLines)
+                }
+
                 val snapshot = synchronized(runnersLock) { runners.toMap() }
                 lastSeen = snapshot
                 onProgress(snapshot)
@@ -612,7 +684,10 @@ object ParallelTorManager {
                 }
 
                 val live = snapshot.values.count { it.failed == null }
-                if (live == 0) {
+                // A staggered queue means transports are still waiting their turn:
+                // the ones that have started and failed are not the whole plan yet,
+                // so this is not "all transports failed" until the queue is empty.
+                if (live == 0 && staggerQueue.isEmpty()) {
                     val details = snapshot.values.joinToString(", ") { "${it.name}=${it.failed}" }
                     snapshot.values.forEach {
                         Log.transport(sessionId, it.name, 'E', TAG, "final: ${it.failed}")

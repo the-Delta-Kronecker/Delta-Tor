@@ -17,6 +17,12 @@ public sealed partial class DrawerPanel
     // AdvancedForm (MainActivity 2924): hoisted editable state.
     private string _transportMode = Config.TransportMode;
     private HashSet<string> _autoTransports = new(Config.AutoTransports, StringComparer.Ordinal);
+
+    /// <summary>
+    /// The auto transports in their stagger order. Kept beside the set above:
+    /// the set says "is this ticked", the list says "when does it start".
+    /// </summary>
+    private List<string> _autoTransportOrder = Config.AutoTransportOrder.ToList();
     private bool _autoRecovery = Config.AutoRecovery;
     private bool _runMemory = Config.RunMemory;
     private bool _dnsThroughTor = Config.DnsThroughTor;
@@ -468,7 +474,8 @@ public sealed partial class DrawerPanel
     private static string TransportDescription(string mode) => mode switch
     {
         ParallelTorManager.TransportAuto =>
-            "Races vanilla, obfs4, webtunnel and the previously working bridges at the same time.",
+            "Starts the transports ticked under AUTO RACERS one at a time, ten " +
+            "seconds apart, and keeps the first that reaches 100%.",
         ParallelTorManager.TransportFresh =>
             "Every 72-hour collector list in one go: vanilla, obfs4 and webtunnel, IPv4 and IPv6, merged into a single list.",
         ParallelTorManager.TransportCombined =>
@@ -496,16 +503,24 @@ public sealed partial class DrawerPanel
         var titleTop = cy;
         cy += 2f + _cardTitleLineH + 4f;
 
-        var rows = new List<(float RelY, string Choice, bool On, bool Only)>();
-        foreach (var choice in Config.AutoTransportChoices)
+        var rows = new List<(float RelY, string Choice, bool On, bool Only, int Position)>();
+        // Shown in stagger order: the transport at the top starts first and each one
+        // below it starts ten seconds later, so ticking adds to the end of the
+        // order rather than to a set.
+        var ordered = _autoTransportOrder;
+        var shown = ordered.Concat(Config.AutoTransportChoices.Where(c => !ordered.Contains(c)));
+        foreach (var choice in shown)
         {
-            var on = _autoTransports.Contains(choice);
-            rows.Add((cy, choice, on, on && _autoTransports.Count == 1));
+            var on = _autoTransportOrder.Contains(choice);
+            var position = _autoTransportOrder.IndexOf(choice) + 1;
+            rows.Add((cy, choice, on, on && _autoTransportOrder.Count == 1, position));
             cy += 10f + _labelLineH + 10f;
         }
 
         const string footText =
-            "Auto starts every ticked transport at once and keeps the first that reaches 100%.";
+            "Auto starts these one at a time, in this order, ten seconds apart: the " +
+            "first gets the network to itself, and the next only starts if it has not " +
+            "reached 100% by then.";
         var footSize = Wrap(footText, _fBody, iw);
         cy += footSize.Height;
 
@@ -517,7 +532,7 @@ public sealed partial class DrawerPanel
             DrawCardTitle(g, sy + titleTop, x, iw, "AUTO RACERS",
                 null, default, null, top + titleTop);
 
-            foreach (var (relY, choice, on, only) in rows)
+            foreach (var (relY, choice, on, only, position) in rows)
             {
                 var rowH = 10f + _labelLineH + 10f;
                 var rowY = sy + relY;
@@ -538,10 +553,19 @@ public sealed partial class DrawerPanel
                     g.DrawString("✓", _fLabel, b,
                         check.X + 3f, check.Y + (18f - _labelLineH) / 2f);
                 }
+                // The position number is the stagger order: 1 is the transport that
+                // starts at once. Shown only for ticked rows.
+                var nameX = check.Right + 12f;
+                if (on)
+                {
+                    using var b = new SolidBrush(DeltaTorTheme.AccentLight);
+                    DrawUtil.DrawSpaced(g, position + ".", _fLabel, b,
+                        nameX, rowY + (rowH - _labelLineH) / 2f, 20f, 0.2f);
+                }
                 using (var b = new SolidBrush(on ? DeltaTorTheme.Text : DeltaTorTheme.Muted))
                     DrawUtil.DrawSpaced(g, choice.ToUpperInvariant(), _fLabel, b,
-                        check.Right + 12f, rowY + (rowH - _labelLineH) / 2f,
-                        iw - 36f - 80f, 1.2f);
+                        nameX + 20f, rowY + (rowH - _labelLineH) / 2f,
+                        iw - 56f - 80f, 1.2f);
                 if (only)
                 {
                     using var b = new SolidBrush(DeltaTorTheme.Amber);
@@ -560,7 +584,15 @@ public sealed partial class DrawerPanel
                         // The last remaining tick cannot be unticked: auto
                         // with an empty racer set has nothing to race.
                         if (capturedOnly) return;
-                        if (!_autoTransports.Remove(captured)) _autoTransports.Add(captured);
+                        // Update the order (a re-tick appends, so it takes the next
+                        // free slot rather than jumping back to the front), then
+                        // mirror it into the set.
+                        var next = _autoTransportOrder.Contains(captured)
+                            ? _autoTransportOrder.Where(t => t != captured).ToList()
+                            : _autoTransportOrder.Append(captured).ToList();
+                        _autoTransportOrder = next;
+                        _autoTransports = next.ToHashSet(StringComparer.Ordinal);
+                        Config.AutoTransportOrder = next;
                         Config.AutoTransports = _autoTransports;
                         MarkDirty();
                         Invalidate();

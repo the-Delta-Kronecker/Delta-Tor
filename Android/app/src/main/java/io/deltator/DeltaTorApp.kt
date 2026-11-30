@@ -166,19 +166,15 @@ object Config {
     /**
      * Which transport a fresh install connects with.
      *
-     * Combined-Bridge, which is every cached list in one runner: vanilla, obfs4 and
-     * webtunnel at the same time. Not auto, because auto is not a safe first
-     * impression -- it races the same lists plus snowflake, and on the censored
-     * networks this app exists for snowflake is the one that most often cannot be
-     * reached at all, so it sits there for the whole connect contributing nothing.
-     * And not a single list either: picking one transport means betting the first
-     * connect on that one being open, while combined races the three and takes
-     * whichever gets there first.
+     * Auto. Its transports start staggered rather than all at once (see
+     * ParallelTorManager), so the first one gets the network to itself for ten
+     * seconds before the next joins -- which is what makes auto work on a network
+     * where several bridges would otherwise compete and none of them settles.
      *
      * Only the fallback moves. An install that already has a stored choice keeps
      * it, because nobody wants a preference they set silently rewritten.
      */
-    const val DEFAULT_TRANSPORT_MODE = "combined"
+    const val DEFAULT_TRANSPORT_MODE = "auto"
 
     var transportMode: String
         // "auto","vanilla","obfs4","webtunnel","snowflake","direct","custom"
@@ -393,40 +389,67 @@ object Config {
         set(value) = prefs.edit().putString("custom_bridges", value).apply()
 
 /**
-     * Which transports take part in auto mode. Stored as a comma separated set so
-     * an older install that never wrote the key falls back to the full default.
-     * The memory runner is not listed: it only ever joins auto, and only when it
-     * has bridges that provably worked.
+     * Which transports take part in auto mode, and **in which order**.
+     *
+     * The order is the stagger order: auto starts the first one, waits ten seconds,
+     * starts the second, and so on, so this list is no longer a set. Stored as a
+     * comma separated list for that reason; an older install that never wrote the
+     * key falls back to the default order. The memory runner is not listed: it only
+     * ever joins auto, and only when it has bridges that provably worked.
      */
     val AUTO_TRANSPORT_CHOICES = listOf("vanilla", "obfs4", "webtunnel", "snowflake")
 
     /**
-     * Snowflake is deliberately off by default, and this is the reason the whole
-     * distinction exists: it fronts Tor through a volunteer proxy in a browser, so
-     * it is both the slowest to bootstrap and the one that is not always reachable.
-     * Racing it by default means every connect pays for a fourth runner that mostly
-     * loses, and on a network where the other three are blocked it can be the only
-     * thing that works. So it is one tap away in settings, and the connect flow
-     * tells the user about that tap if a long auto race goes nowhere.
+     * The default order for a fresh install: webtunnel, then obfs4, then snowflake.
      *
-     * Note this is only the default: an install whose stored set already includes
-     * snowflake keeps it, because silently dropping a transport the user picked on
-     * purpose would be worse than leaving one out.
+     * Ordered by what actually gets through on the censored networks this app is
+     * for -- webtunnel first because it looks like ordinary HTTPS, obfs4 next
+     * because it is the most widely deployed, snowflake last because it is the
+     * slowest and least reliable. Vanilla is deliberately left out: a plain bridge
+     * is the easiest thing on the list to block, so paying ten seconds of stagger
+     * for it ahead of a working option is a bad trade.
+     *
+     * Only the default: an install whose stored order already names its transports
+     * keeps that order, because silently reordering a choice the user made would be
+     * worse than leaving one transport out.
      */
-    val AUTO_TRANSPORT_DEFAULTS: Set<String> =
-        setOf("vanilla", "obfs4", "webtunnel")
+    val AUTO_TRANSPORT_DEFAULTS: List<String> =
+        listOf("webtunnel", "obfs4", "snowflake")
 
-    var autoTransports: Set<String>
+    /**
+     * The auto transports in the user's chosen order.
+     *
+     * A list, not a set: position is the stagger order now, so `autoTransports[0]`
+     * is the one that starts at once and the rest follow ten seconds apart. Unknown
+     * names are dropped and duplicates collapse to their first position, so a
+     * hand-edited value cannot start the same transport twice.
+     */
+    var autoTransportOrder: List<String>
         get() {
             val raw = prefs.getString("auto_transports", null) ?: return AUTO_TRANSPORT_DEFAULTS
-            val stored = raw.split(',').map { it.trim() }.filter { it in AUTO_TRANSPORT_CHOICES }
+            val stored = raw.split(',')
+                .map { it.trim() }
+                .filter { it in AUTO_TRANSPORT_CHOICES }
+                .distinct()
             // An empty or fully invalid value must not leave auto with nothing to race.
-            return stored.toSet().ifEmpty { AUTO_TRANSPORT_DEFAULTS }
+            return stored.ifEmpty { AUTO_TRANSPORT_DEFAULTS }
         }
         set(value) {
-            val clean = value.filter { it in AUTO_TRANSPORT_CHOICES }.toSet()
+            val clean = value.filter { it in AUTO_TRANSPORT_CHOICES }.distinct()
             prefs.edit()
                 .putString("auto_transports", clean.joinToString(","))
                 .apply()
+        }
+
+    /** The same transports as a set, for code that only asks "is this included". */
+    var autoTransports: Set<String>
+        get() = autoTransportOrder.toSet()
+        set(value) {
+            // A set carries no order, so it cannot reorder an existing choice:
+            // keep the current order for the transports that are still ticked and
+            // append any that were just added, in the canonical order.
+            val kept = autoTransportOrder.filter { it in value }
+            val added = AUTO_TRANSPORT_CHOICES.filter { it in value && it !in kept }
+            autoTransportOrder = kept + added
         }
 }

@@ -23,19 +23,31 @@ public static class Config
     /// Not auto (snowflake usually contributes nothing at start), not a single
     /// list (betting the first connect on one transport).
     /// </summary>
-    public const string DefaultTransportMode = "combined";
+    public const string DefaultTransportMode = "auto";
 
-    /// <summary>Which transports take part in auto mode. The memory runner is not listed.</summary>
+    /// <summary>
+    /// Which transports take part in auto mode, and in which order. The memory
+    /// runner is not listed: it only ever joins auto, and only when it has bridges
+    /// that provably worked.
+    /// </summary>
     public static readonly IReadOnlyList<string> AutoTransportChoices =
         new[] { "vanilla", "obfs4", "webtunnel", "snowflake" };
 
     /// <summary>
-    /// Snowflake is deliberately off by default: it is the slowest to bootstrap
-    /// and not always reachable, so racing it by default pays for a fourth runner
-    /// that mostly loses. An install whose stored set includes it keeps it.
+    /// The default auto order for a fresh install: webtunnel, obfs4, snowflake.
+    ///
+    /// Ordered by what actually gets through on the censored networks this app is
+    /// for -- webtunnel first because it looks like ordinary HTTPS, obfs4 next
+    /// because it is the most widely deployed, snowflake last because it is the
+    /// slowest and least reliable. Vanilla is left out: a plain bridge is the
+    /// easiest thing on the list to block, so paying ten seconds of stagger for it
+    /// ahead of a working option is a bad trade.
+    ///
+    /// Only the default: an install whose stored order already names its transports
+    /// keeps that order.
     /// </summary>
-    public static readonly IReadOnlySet<string> AutoTransportDefaults =
-        new HashSet<string> { "vanilla", "obfs4", "webtunnel" };
+    public static readonly IReadOnlyList<string> AutoTransportDefaults =
+        new[] { "webtunnel", "obfs4", "snowflake" };
 
     private static readonly object Lock = new();
     private static Dictionary<string, string> _prefs = new(StringComparer.Ordinal);
@@ -342,11 +354,16 @@ public static class Config
     }
 
     /// <summary>
-    /// Which transports take part in auto mode, comma separated on disk. An
-    /// older install that never wrote the key falls back to the full default;
-    /// an empty or fully invalid value must not leave auto with nothing to race.
+    /// The auto transports in the user's chosen order.
+    ///
+    /// A list, not a set: position is the stagger order now, so index 0 is the
+    /// transport that starts at once and the rest follow ten seconds apart. Unknown
+    /// names are dropped and duplicates collapse to their first position, so a
+    /// hand-edited value cannot start the same transport twice. An empty or fully
+    /// invalid value falls back to the default order, so auto never has nothing to
+    /// race.
     /// </summary>
-    public static IReadOnlySet<string> AutoTransports
+    public static IReadOnlyList<string> AutoTransportOrder
     {
         get
         {
@@ -355,13 +372,31 @@ public static class Config
             var stored = raw.Split(',')
                 .Select(s => s.Trim())
                 .Where(s => AutoTransportChoices.Contains(s))
-                .ToHashSet(StringComparer.Ordinal);
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
             return stored.Count == 0 ? AutoTransportDefaults : stored;
         }
         set
         {
-            var clean = value.Where(AutoTransportChoices.Contains).ToHashSet(StringComparer.Ordinal);
+            var clean = value.Where(AutoTransportChoices.Contains)
+                .Distinct(StringComparer.Ordinal);
             SetString("auto_transports", string.Join(",", clean));
+        }
+    }
+
+    /// <summary>
+    /// The same transports as a set, for code that only asks "is this included".
+    /// A set carries no order, so the setter keeps the current order for the
+    /// transports still ticked and appends any that were just added.
+    /// </summary>
+    public static IReadOnlySet<string> AutoTransports
+    {
+        get => AutoTransportOrder.ToHashSet(StringComparer.Ordinal);
+        set
+        {
+            var kept = AutoTransportOrder.Where(value.Contains).ToList();
+            var added = AutoTransportChoices.Where(t => value.Contains(t) && !kept.Contains(t));
+            AutoTransportOrder = kept.Concat(added).ToList();
         }
     }
 

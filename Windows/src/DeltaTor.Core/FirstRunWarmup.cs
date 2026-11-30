@@ -37,22 +37,22 @@ public static class FirstRunWarmup
     public const int Rounds = 6;
 
     /// <summary>
-    /// The mode every round races: the same Combined-Bridge a fresh install
-    /// connects with, not the user's own pick. It is the mode that covers
-    /// vanilla, obfs4 and webtunnel at once, so a round seeds all three pools.
-    /// </summary>
-    private const string Mode = ParallelTorManager.TransportCombined;
-
-    /// <summary>
-    /// How many copies of <see cref="Mode"/> race side by side in one round.
+    /// The transports every round races, side by side, in this order.
     ///
-    /// Three, so the check explores the one merged list three ways at once instead
-    /// of betting the round on a single ordering of it: the copies are independent
-    /// Tor cores over the same bridges, each shuffled differently, and the round
-    /// waits for all of them. They file their proven bridges under the real
-    /// transport (the `#N` suffix is stripped), so the pool fills from all three.
+    /// Two webtunnel runners and one obfs4: webtunnel is the one that gets through
+    /// most reliably here, so it gets two goes with different shuffles of its list
+    /// at once, and obfs4 is the fallback that covers the network where webtunnel
+    /// is blocked. All three start together -- the check is measuring which paths
+    /// work right now, and a stagger would spend its ten-second windows proving the
+    /// same thing more slowly. The duplicate takes the `~2` copy name so its data
+    /// directory and log are its own, and both file under `webtunnel`.
     /// </summary>
-    private const int Copies = 3;
+    private static readonly IReadOnlyList<string> Plan = new[]
+    {
+        ParallelTorManager.TransportWebtunnel,
+        ParallelTorManager.TransportWebtunnel,
+        ParallelTorManager.TransportObfs4
+    };
 
     /// <summary>
     /// Where a round stops, and the part that matters: the round waits until
@@ -177,14 +177,14 @@ public static class FirstRunWarmup
                 ParallelTorManager.Race(
                     basePort,
                     sessionId,
-                    Mode,
+                    ParallelTorManager.TransportAuto,
                     customBridges: "",
-                    autoTransports: new HashSet<string>(StringComparer.Ordinal),
+                    autoTransports: Plan,
                     // The check races the plan itself and nothing else: the memory
                     // twins are what the real connect uses, and each round already
                     // banks whatever it proves into the pools.
                     runMemory: false,
-                    copies: Copies,
+                    plan: Plan,
                     onProgress: snapshot =>
                     {
                         var progress = snapshot.ToDictionary(

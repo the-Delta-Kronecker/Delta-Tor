@@ -4210,6 +4210,16 @@ private class AdvancedForm {
     var transportMode by mutableStateOf(Config.transportMode)
     var customBridges by mutableStateOf(Config.customBridges)
     var autoTransports by mutableStateOf(Config.autoTransports)
+
+    /**
+     * The auto transports in their stagger order.
+     *
+     * Kept beside the set above because they answer different questions: the set
+     * says "is this ticked", the list says "when does it start". Ticking appends to
+     * the list, unticking removes from it, so the user's order survives a toggle of
+     * something else in the same card.
+     */
+    var autoTransportOrder by mutableStateOf(Config.autoTransportOrder)
     var autoRecovery by mutableStateOf(Config.autoRecovery)
     var runMemory by mutableStateOf(Config.runMemory)
     var loggingOn by mutableStateOf(Config.loggingEnabled)
@@ -4296,7 +4306,8 @@ private fun LazyListScope.AdvancedItems(
                 Text(
                     when (form.transportMode) {
                         ParallelTorManager.TRANSPORT_AUTO ->
-                            "Races vanilla, obfs4, webtunnel and the previously working bridges at the same time."
+                            "Starts the transports ticked under AUTO RACERS one at a time, ten seconds " +
+                                "apart, and keeps the first that reaches 100%."
                         ParallelTorManager.TRANSPORT_FRESH ->
                             "Every 72-hour collector list in one go: vanilla, obfs4 and webtunnel, IPv4 and IPv6, merged into a single list."
                         ParallelTorManager.TRANSPORT_COMBINED ->
@@ -4358,19 +4369,34 @@ private fun LazyListScope.AdvancedItems(
             Column(Modifier.fillMaxWidth()) {
                 SettingsCard {
                     CardTitle("AUTO RACERS")
-                    Config.AUTO_TRANSPORT_CHOICES.forEach { choice ->
-                        val on = choice in form.autoTransports
-                        val only = on && form.autoTransports.size == 1
+                    // Shown in stagger order: the transport at the top starts
+                    // first, and each one below it starts ten seconds later, so the
+                    // list reads as a sequence rather than a set. Ticking adds to
+                    // the end; unticking removes it.
+                    val ordered = form.autoTransportOrder
+                    val shown = ordered + Config.AUTO_TRANSPORT_CHOICES.filter { it !in ordered }
+                    shown.forEachIndexed { index, choice ->
+                        val on = choice in form.autoTransportOrder
+                        val only = on && form.autoTransportOrder.size == 1
+                        val position = form.autoTransportOrder.indexOf(choice) + 1
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable(enabled = !only) {
-                                    form.autoTransports = when {
-                                        on -> form.autoTransports - choice
-                                        else -> form.autoTransports + choice
+                                    // Update the list first, then mirror it into the
+                                    // set: ticking appends (so a re-ticked transport
+                                    // takes the next free slot rather than jumping
+                                    // back to the front), unticking just removes it
+                                    // and leaves the rest of the order alone.
+                                    val next = when {
+                                        on -> form.autoTransportOrder - choice
+                                        else -> form.autoTransportOrder + choice
                                     }
-                                    Config.autoTransports = form.autoTransports
+                                    form.autoTransportOrder = next
+                                    form.autoTransports = next.toSet()
+                                    Config.autoTransportOrder = next
+                                    Config.autoTransports = next.toSet()
                                 }
                                 .padding(horizontal = 6.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -4398,6 +4424,20 @@ private fun LazyListScope.AdvancedItems(
                                 }
                             }
                             Spacer(Modifier.width(12.dp))
+                            // The position number is the stagger order: 1 is the
+                            // transport that starts at once. Shown only for ticked
+                            // rows, so an unticked one reads as an option rather
+                            // than as something in the queue.
+                            if (on) {
+                                Text(
+                                    "$position.",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = DeltaTor.AccentLight,
+                                    modifier = Modifier.width(18.dp)
+                                )
+                            }
                             Text(
                                 choice.uppercase(),
                                 style = MaterialTheme.typography.labelSmall.copy(
@@ -4419,7 +4459,9 @@ private fun LazyListScope.AdvancedItems(
                         }
                     }
                     Text(
-                        "Auto starts every ticked transport at once and keeps the first that reaches 100%.",
+                        "Auto starts these one at a time, in this order, ten seconds " +
+                            "apart: the first gets the network to itself, and the next " +
+                            "only starts if it has not reached 100% by then.",
                         style = MaterialTheme.typography.bodySmall.copy(letterSpacing = 0.2.sp),
                         color = DeltaTor.Muted,
                         modifier = Modifier.padding(top = 6.dp)

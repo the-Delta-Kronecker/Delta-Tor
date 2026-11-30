@@ -197,6 +197,18 @@ public static partial class ParallelTorManager
     /// <summary>Runners take basePort+1 .. basePort+<see cref="MaxPortOffset"/>.</summary>
     public const int MaxPortOffset = 15;
 
+    /// <summary>
+    /// How long auto waits between starting one transport and the next.
+    ///
+    /// Ten seconds, because that is roughly how long a Tor core needs to either
+    /// climb past the first directory fetch or prove it is stuck: giving the first
+    /// transport that window alone is what lets it settle on a censored network,
+    /// where several cores competing for the same working paths is how none of them
+    /// finishes. A transport that reaches 100% inside the window wins the race
+    /// outright and the queued ones never start.
+    /// </summary>
+    public const long AutoStaggerMs = 10_000L;
+
     /// <summary>Split any text into lines the way Kotlin's lineSequence() does (\r\n, \n, \r).</summary>
     public static string[] SplitLines(string text) =>
         text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');

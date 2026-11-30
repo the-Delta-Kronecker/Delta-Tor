@@ -621,7 +621,7 @@ class TorVpnService : VpnService() {
                 sessionId = currentSession,
                 transportMode = Config.transportMode,
                 customBridges = Config.customBridges,
-                autoTransports = Config.autoTransports,
+                autoTransports = Config.autoTransportOrder,
                 runMemory = Config.runMemory
             ) { snapshot ->
                 val progress = snapshot.mapValues { (name, r) -> if (r.failed != null) -1 else r.progress() }
