@@ -1,5 +1,17 @@
 # DeltaTor
 
+<p align="center">
+  <a href="https://github.com/Sign-Function/Delta-Tor/releases/download/v2.3.9/deltator-android-v2.3.9.apk">
+    <img src="https://github.com/user-attachments/assets/7b09e047-93d6-42c4-a0e8-78a328199b2c" width="460" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Sign-Function/Delta-Tor/releases/download/v2.3.9/deltator-windows-x64-v2.3.9.zip">
+    <img src="https://github.com/user-attachments/assets/320e3823-3525-40f0-9bea-6075790738bc" width="460" />  
+  </a>
+</p>
+
 DeltaTor is a free Tor client for Android and Windows built on one idea: **connecting should
 just work, and it should be fast — even on networks that try to block Tor.** Instead of
 gambling on a single bridge, it races several connection methods at the same time, it
