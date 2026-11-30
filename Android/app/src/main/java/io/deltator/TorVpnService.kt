@@ -876,7 +876,9 @@ class TorVpnService : VpnService() {
             }
             startForeground(
                 NOTIFICATION_ID,
-                buildNotification("Proxy ready \u00b7 $endpoint", progress = false)
+                withStateActions(
+                    buildNotification("Proxy ready \u00b7 $endpoint", progress = false)
+                ).build()
             )
             lastRenderedText = ""
             quietProbes = 0
@@ -931,7 +933,12 @@ class TorVpnService : VpnService() {
                 socksEndpoint = ""
             )
         }
-        startForeground(NOTIFICATION_ID, buildNotification("Connected via ${w.name} \u00b7 Tor Network", progress = false))
+        startForeground(
+            NOTIFICATION_ID,
+            withStateActions(
+                buildNotification("Connected via ${w.name} \u00b7 Tor Network", progress = false)
+            ).build()
+        )
         lastRenderedText = ""
         quietProbes = 0
         bytesAtLastProbe = 0L
@@ -1492,13 +1499,14 @@ class TorVpnService : VpnService() {
      * Give the notification its one action: Stop VPN, and only while it means
      * something.
      *
-     * Stop VPN takes the device off Tor while the Tor core stays bootstrapped, so
-     * it is offered exactly when the tunnel is up — either the plain VPN or the
-     * proxy chain, both of which read as "VPN" to the user and both of which have
-     * their own stop route. With nothing running there is no button to show, and
-     * "Start VPN" is deliberately not offered from the shade: a button that takes
-     * the machine off the network from a lock screen is not one to leave lying
-     * around.
+     * Stop VPN takes the device off Tor while the Tor core stays bootstrapped, and
+     * Start VPN puts it back on the same core without re-bootstrapping. Both are
+     * offered only in the state where they do something: Stop while the tunnel is
+     * up (either the plain VPN or the proxy chain, both of which read as "VPN" to
+     * the user and both of which have their own stop route), and Start when the
+     * core is still up but the tunnel is off -- the state stopVpn leaves behind.
+     * With neither running there is no button, because a shade action that starts
+     * a connection from a lock screen is not one to leave lying around.
      */
     private fun withStateActions(
         builder: NotificationCompat.Builder
@@ -1514,6 +1522,12 @@ class TorVpnService : VpnService() {
                 builder.addAction(R.drawable.ic_notification_stop, "Stop VPN", chainDisconnectPendingIntent)
             s.connected ->
                 builder.addAction(R.drawable.ic_notification_stop, "Stop VPN", stopVpnPendingIntent)
+            // Cores up, tunnel down: the user pressed Stop VPN and the engine was
+            // deliberately kept alive, so the way back is one tap, not a reopen of
+            // the app. Proxy mode is excluded -- there is no tunnel to start and
+            // startVpn() would decline it.
+            s.torRunning && !Config.proxyOnlyMode && s.socksEndpoint.isEmpty() ->
+                builder.addAction(R.drawable.ic_notification_start, "Start VPN", startVpnPendingIntent)
         }
         return builder
     }
@@ -1532,10 +1546,6 @@ class TorVpnService : VpnService() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
         postNotification(withStateActions(builder).build())
     }
-
-    // The notification carries no action buttons by request: it is a status
-    // readout, and tapping it opens the app. Stopping is done from the screen,
-    // where the button says what it will do in the state the user can see.
 
     // --- Link loss and recovery ------------------------------------------------
 
@@ -2084,7 +2094,9 @@ class TorVpnService : VpnService() {
     }
 
     private fun updateNotification(text: String, progress: Boolean, progressValue: Int) {
-        postNotification(buildNotification(text, progress, progressValue))
+        postNotification(
+            withStateActions(buildNotification(text, progress, progressValue)).build()
+        )
     }
 
     /**
@@ -2115,6 +2127,19 @@ class TorVpnService : VpnService() {
         PendingIntent.getService(
             this,
             3,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    /** The shade's way back on after Stop VPN: restarts the tunnel on the live core. */
+    private val startVpnPendingIntent: PendingIntent by lazy {
+        val intent = Intent(this, TorVpnService::class.java).apply {
+            action = ACTION_START_VPN
+        }
+        PendingIntent.getService(
+            this,
+            6,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

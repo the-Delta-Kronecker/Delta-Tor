@@ -23,6 +23,12 @@ public sealed partial class DrawerPanel : Panel
 {
     private const string RepoUrl = "https://github.com/Sign-Function/Delta-Tor";
 
+    /// <summary>Delta's public Telegram channel: release and bridge announcements.</summary>
+    private const string TelegramChannelUrl = "https://t.me/DeltaKroneckerGithub";
+
+    /// <summary>Delta's support bot, for a direct message to Delta.</summary>
+    private const string TelegramBotUrl = "https://t.me/DeltaKronecker_Bot";
+
     // Card geometry shared by the ADVANCED builders.
     private const float CardMargin = 20f;
     private const float CardPadX = 16f;
@@ -114,6 +120,16 @@ public sealed partial class DrawerPanel : Panel
 
     // ---- chrome and animation ----------------------------------------------
     private readonly GradientPill _github = new() { Label = "GITHUB", Filled = true };
+    // Delta's two contact points, above GITHUB: the public channel and the bot
+    // for a direct message. Outlined so GITHUB stays the single filled action.
+    private readonly GradientPill _tgChannel = new()
+    {
+        Label = "CHANNEL", Filled = false, TelegramIcon = true
+    };
+    private readonly GradientPill _tgMessage = new()
+    {
+        Label = "MESSAGE", Filled = false, TelegramIcon = true
+    };
     private readonly System.Windows.Forms.Timer _slide = new() { Interval = 15 };
     private readonly System.Windows.Forms.Timer _sync = new() { Interval = 1000 };
     private bool _open;
@@ -133,6 +149,11 @@ public sealed partial class DrawerPanel : Panel
 
         Controls.Add(_github);
         _github.Clicked += (_, _) => ReleaseChecker.OpenInBrowser(RepoUrl);
+
+        Controls.Add(_tgChannel);
+        _tgChannel.Clicked += (_, _) => ReleaseChecker.OpenInBrowser(TelegramChannelUrl);
+        Controls.Add(_tgMessage);
+        _tgMessage.Clicked += (_, _) => ReleaseChecker.OpenInBrowser(TelegramBotUrl);
 
         using (var bmp = new Bitmap(1, 1))
         using (var mg = Graphics.FromImage(bmp))
@@ -447,16 +468,31 @@ public sealed partial class DrawerPanel : Panel
         g.Restore(clip);
 
         foreach (Control c in Controls)
-            if (!ReferenceEquals(c, _github) && !_placed.Contains(c))
+            if (!ReferenceEquals(c, _github) && !ReferenceEquals(c, _tgChannel) &&
+                !ReferenceEquals(c, _tgMessage) && !_placed.Contains(c))
                 c.Visible = false;
 
         PaintScrollbar(g);
         PaintDropdown(g);
-        // Opaque band under the footer pill, same reason as the header band.
+        // Opaque band under the footer pills, same reason as the header band.
         using (var b = new SolidBrush(BackColor))
             g.FillRectangle(b, 0f, _viewBottom, w, Height - _viewBottom);
-        _github.SetBounds(20, Height - 56, w - 40, 40);
+
+        // Footer, bottom-up: GITHUB on the last row, the Telegram pair above it.
+        var rowH = 40;
+        var gap = 8;
+        var pad = 12;
+        var githubY = Height - pad - rowH;
+        _github.SetBounds(20, githubY, w - 40, rowH);
+
+        var pairY = githubY - gap - rowH;
+        var pairW = (w - 40 - gap) / 2;
+        _tgChannel.SetBounds(20, pairY, pairW, rowH);
+        _tgMessage.SetBounds(20 + pairW + gap, pairY, pairW, rowH);
     }
+
+    /// <summary>Height the two-row footer occupies, measured from the bottom.</summary>
+    private const int FooterH = 12 + 40 + 8 + 40 + 12;
 
     /// <summary>Build the node list from live state; called only when dirty,
     /// never on a scroll frame.</summary>
@@ -501,7 +537,9 @@ public sealed partial class DrawerPanel : Panel
         _fixedHits.Add((close, Close));
 
         _viewTop = bottom;
-        _viewBottom = Height - 60f; // footer: 16 bottom + 40 pill + 4 above
+        // Footer is two rows now: the Telegram pair, then GITHUB under it.
+        // 12 above the pair + 40 pair + 8 gap + 40 GITHUB + 12 below.
+        _viewBottom = Height - FooterH;
     }
 
     /// <summary>Thin rounded thumb on the right edge while content overflows.</summary>

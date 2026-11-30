@@ -1002,6 +1002,12 @@ private fun WarnIcon(modifier: Modifier = Modifier, color: Color = DeltaTor.Ambe
 
 private const val REPO_URL = "https://github.com/Sign-Function/Delta-Tor"
 
+/** Delta's public Telegram channel: release and bridge announcements. */
+private const val TELEGRAM_CHANNEL_URL = "https://t.me/DeltaKroneckerGithub"
+
+/** Delta's support bot, for a direct message to Delta. */
+private const val TELEGRAM_BOT_URL = "https://t.me/DeltaKronecker_Bot"
+
 /**
  * How many countries the picker leads with, by exit bandwidth.
  *
@@ -1756,10 +1762,84 @@ private fun ControlDrawer(
         GradientPill(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp),
             label = "GITHUB",
             filled = true,
             onClick = { runCatching { uriHandler.openUri(REPO_URL) } }
+        )
+
+        // Delta's two contact points, side by side and under GITHUB: the channel
+        // for announcements, the bot for a private message. The Telegram glyph is
+        // drawn rather than shipped as a drawable so the pill keeps the same text
+        // metrics as every other pill in the drawer.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            TelegramPill(
+                modifier = Modifier.weight(1f),
+                label = "CHANNEL",
+                onClick = { runCatching { uriHandler.openUri(TELEGRAM_CHANNEL_URL) } }
+            )
+            TelegramPill(
+                modifier = Modifier.weight(1f),
+                label = "MESSAGE",
+                onClick = { runCatching { uriHandler.openUri(TELEGRAM_BOT_URL) } }
+            )
+        }
+    }
+}
+
+/**
+ * A pill with the Telegram mark in front of its label, for the drawer's two
+ * contact points.
+ *
+ * The plane is drawn with a Path instead of being bundled as a vector: it is a
+ * handful of points, and drawing it keeps the pill's label on the same baseline
+ * and font as the plain [GradientPill]s above it.
+ */
+@Composable
+private fun TelegramPill(
+    modifier: Modifier = Modifier,
+    label: String,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(13.dp)
+    Row(
+        modifier
+            .height(46.dp)
+            .clip(shape)
+            .background(DeltaTor.Surface, shape)
+            .border(1.dp, DeltaTor.BorderLight, shape)
+            .clickable(onClick = onClick),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Canvas(Modifier.size(16.dp)) {
+            // The Telegram paper plane, in the brand blue, scaled to the box.
+            val w = size.width
+            val h = size.height
+            val path = Path().apply {
+                moveTo(w * 0.06f, h * 0.44f)
+                lineTo(w * 0.94f, h * 0.08f)
+                lineTo(w * 0.74f, h * 0.94f)
+                lineTo(w * 0.50f, h * 0.62f)
+                lineTo(w * 0.34f, h * 0.80f)
+                lineTo(w * 0.34f, h * 0.60f)
+                close()
+            }
+            drawPath(path, Color(0xFF29B6F6))
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                letterSpacing = 1.2.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = DeltaTor.Text
         )
     }
 }

@@ -11,6 +11,7 @@ public sealed class GradientPill : Control
     private string _label = "";
     private bool _filled;
     private bool _showBorder = true;
+    private bool _telegramIcon;
     private float _labelPt = DeltaTorTheme.BodyPt;
     private float _radius = 20f;
 
@@ -63,6 +64,19 @@ public sealed class GradientPill : Control
     {
         get => _radius;
         set { _radius = value; Invalidate(); }
+    }
+
+    /// <summary>
+    /// Draw the Telegram mark in front of the label.
+    ///
+    /// The two contact pills at the foot of the drawer are the only users. The
+    /// plane is drawn rather than shipped as a bitmap so it scales with the pill
+    /// and needs no asset in the bundle.
+    /// </summary>
+    public bool TelegramIcon
+    {
+        get => _telegramIcon;
+        set { _telegramIcon = value; Invalidate(); }
     }
 
     protected override void OnMouseClick(MouseEventArgs e)
@@ -128,7 +142,41 @@ public sealed class GradientPill : Control
         using var font = new Font(DeltaTorTheme.FontFamilyName, _labelPt, FontStyle.Bold);
         var spacing = Height * (1.2f / 40f);
         var inner = new RectangleF(rect.X + 6f, rect.Y, rect.Width - 12f, rect.Height);
-        using (var brush = new SolidBrush(labelColor))
-            DrawUtil.DrawSpacedCentered(g, _label, font, brush, inner, spacing);
+
+        if (_telegramIcon)
+        {
+            // Icon + label as one centred group: measure the label, offset both so
+            // the pair sits in the middle rather than the label alone.
+            var labelW = DrawUtil.SpacedWidth(_label, font, spacing);
+            const float icon = 15f;
+            const float gap = 8f;
+            var total = icon + gap + labelW;
+            var startX = rect.X + (rect.Width - total) / 2f;
+            var cy = rect.Y + rect.Height / 2f;
+            using (var plane = new System.Drawing.Drawing2D.GraphicsPath())
+            {
+                var x = startX;
+                var y = cy - icon / 2f;
+                plane.AddPolygon(new[]
+                {
+                    new PointF(x + icon * 0.06f, y + icon * 0.44f),
+                    new PointF(x + icon * 0.94f, y + icon * 0.06f),
+                    new PointF(x + icon * 0.72f, y + icon * 0.96f),
+                    new PointF(x + icon * 0.50f, y + icon * 0.62f),
+                    new PointF(x + icon * 0.33f, y + icon * 0.82f),
+                    new PointF(x + icon * 0.33f, y + icon * 0.60f)
+                });
+                using var brush = new SolidBrush(Color.FromArgb(0xFF, 0x29, 0xB6, 0xF6));
+                g.FillPath(brush, plane);
+            }
+            using (var b = new SolidBrush(labelColor))
+                DrawUtil.DrawSpaced(g, _label, font, b,
+                    startX + icon + gap, cy - font.Height / 2f, labelW + 4f, spacing);
+        }
+        else
+        {
+            using (var brush = new SolidBrush(labelColor))
+                DrawUtil.DrawSpacedCentered(g, _label, font, brush, inner, spacing);
+        }
     }
 }
