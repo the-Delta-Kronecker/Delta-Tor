@@ -254,19 +254,22 @@ public static partial class ParallelTorManager
             }
         }
 
-        // Plans outside the fixed map (the check's duplicated webtunnel, which has
-        // no entry of its own) take ports from the low end of the same reserved
-        // range: the check races nothing else, so the sockets are free, and their
-        // DnsPort (socks + DnsPortOffset) stays inside the reservation as long as
-        // the plan stays well under it.
-        var portsForPlans = new Dictionary<string, int>(allPorts, StringComparer.Ordinal);
-        {
-            for (var i = 0; i < plans.Count; i++)
-            {
-                if (!portsForPlans.ContainsKey(plans[i].Key))
-                    portsForPlans[plans[i].Key] = basePort + 1 + i;
-            }
-        }
+        // Ports, in two shapes that must not be mixed.
+        //
+        // With no explicit plan, the fixed map decides: a name keeps the same port
+        // across a recovery, and every mode's runners are already in it.
+        //
+        // With a plan, ports are purely positional -- basePort+1, +2, +3 ... in plan
+        // order -- because the plan may name the same transport twice (`webtunnel`,
+        // `webtunnel~2`) and one of those names is not in the map. Deriving some
+        // entries from the map and some positionally is what broke the check: the
+        // duplicate was handed the next free slot while its neighbour took its map
+        // port, both landing on the same number, so the two collided and only one
+        // webtunnel ever started. Purely positional, there is nothing to collide.
+        var portsForPlans = plan != null
+            ? plans.Select((p, i) => (p.Key, Port: basePort + 1 + i))
+                .ToDictionary(x => x.Key, x => x.Port, StringComparer.Ordinal)
+            : new Dictionary<string, int>(allPorts, StringComparer.Ordinal);
 
         if (plans.Count == 0)
         {

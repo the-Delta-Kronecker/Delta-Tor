@@ -519,17 +519,20 @@ object ParallelTorManager {
             }
         }
 
-        // Plans outside the fixed map (the check's duplicated webtunnel, which has
-        // no entry of its own) take ports from the low end of the same reserved
-        // range: the check races nothing else, so the sockets are free, and their
-        // DNSPort (socks + DNS_PORT_OFFSET) stays inside the reservation as long as
-        // the plan stays well under 19 entries.
-        val portsForPlans = if (plans.any { it.first !in allPorts }) {
-            val extra = mutableMapOf<String, Int>()
-            plans.forEachIndexed { index, (name, _) ->
-                if (name !in allPorts && name !in extra) extra[name] = basePort + 1 + index
-            }
-            allPorts + extra
+        // Ports, in two shapes that must not be mixed.
+        //
+        // With no explicit plan, the fixed map decides: a name keeps the same port
+        // across a recovery, and every mode's runners are already in it.
+        //
+        // With a plan, ports are purely positional -- basePort+1, +2, +3 ... in plan
+        // order -- because the plan may name the same transport twice (`webtunnel`,
+        // `webtunnel~2`) and one of those names is not in the map. Deriving some
+        // entries from the map and some positionally is what broke the check the
+        // first time: `webtunnel~2` was handed the next free slot (+2) while `obfs4`
+        // took its map port, which was also +2, so the two collided and only one
+        // webtunnel ever started. Purely positional, there is nothing to collide.
+        val portsForPlans = if (plan != null) {
+            plans.mapIndexed { index, (name, _) -> name to basePort + 1 + index }.toMap()
         } else {
             allPorts
         }
