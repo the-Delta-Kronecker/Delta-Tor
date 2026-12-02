@@ -19,6 +19,10 @@ on:
     inputs:
       tag:
         description: 'Existing tag to release, e.g. v2.0.1 (the tag must already exist)'
+        # Forgejo requires an explicit type on every workflow_dispatch input.
+        # GitHub defaults a bare input to string; Forgejo rejects it with
+        # `Invalid input type ""` and the Run-workflow form will not submit.
+        type: string
         required: true
         default: ''
       publish:
