@@ -100,9 +100,21 @@ jobs:
             git tag -a "$TAG" -m "DeltaTor $TAG" "$THIS_COMMIT"
             # Push with the workflow token in the URL: the checkout's credential
             # helper belongs to the runner and a bare `git push` would have none.
+            # --quiet and the redirected stderr matter: on failure git prints the
+            # remote URL, which contains the token, into the job log.
             HOST="${SERVER#*://}"
-            git push "https://deltator-ci:${TOKEN}@${HOST}/${REPO}.git" "refs/tags/$TAG"
-            echo "Created and pushed tag $TAG at $THIS_COMMIT"
+            # Capture the output and read the exit status off git, not a pipe:
+            # `git push ... | sed` would report sed's status and silently turn a
+            # failed push into a green step.
+            if out="$(git push --quiet "https://deltator-ci:${TOKEN}@${HOST}/${REPO}.git" "refs/tags/$TAG" 2>&1)"; then
+              echo "Created and pushed tag $TAG at $THIS_COMMIT"
+            else
+              # Scrub the token before printing: git echoes the remote URL on
+              # failure, and that URL carries it.
+              printf '%s\n' "${out}" | sed "s/${TOKEN}/***/g"
+              echo "::error::pushing tag $TAG failed"
+              exit 1
+            fi
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 

@@ -101,8 +101,13 @@ jobs:
             # helper belongs to the runner and a bare `git push` would have none.
             $hostPart = ($env:SERVER -replace '^[a-z]+://', '')
             $url = "https://deltator-ci:$($env:TOKEN)@$hostPart/$($env:REPO).git"
-            git push $url "refs/tags/$Tag"
-            if ($LASTEXITCODE -ne 0) { Write-Host "::error::pushing the tag failed"; exit 1 }
+            # Capture the output and scrub the token before printing: git echoes
+            # the remote URL, which carries it, on failure.
+            $pushOut = git push --quiet $url "refs/tags/$Tag" 2>&1
+            if ($LASTEXITCODE -ne 0) {
+              ($pushOut -join "`n") -replace [regex]::Escape($env:TOKEN), '***' | Write-Host
+              Write-Host "::error::pushing the tag failed"; exit 1
+            }
             Write-Host "Created and pushed tag $Tag at $thisCommit"
           }
           "tag=$Tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
