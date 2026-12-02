@@ -27,24 +27,30 @@ jobs:
       - name: Checkout
         uses: https://code.forgejo.org/actions/checkout@v4
 
-      # The act image carries several JDKs but does not promise which one `java`
-      # resolves to, and Gradle 8 wants 17 (or 21). Pick it explicitly and fail
-      # loudly rather than silently building on the wrong one.
-      - name: Select JDK 17
+      # The act/pwsh images ship NO JDK at all: their build script runs only yq.sh,
+# so there is nothing in /usr/lib/jvm to select and "pick the existing 17"
+# always failed. Install Temurin 17 from the Adoptium repository instead.
+      - name: Install JDK 17
         run: |
           set -euo pipefail
-          pick=""
-          for d in "${JAVA_HOME_17_X64:-}" /usr/lib/jvm/*17*; do
-            [ -n "$d" ] && [ -x "$d/bin/javac" ] && pick="$d" && break
-          done
-          if [ -z "$pick" ]; then
-            echo "::error::no JDK 17 in the runner image; the Android build needs one"
-            ls -1 /usr/lib/jvm 2>/dev/null || true
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ca-certificates wget apt-transport-https gnupg
+          sudo mkdir -p /etc/apt/keyrings
+          wget -qO- https://packages.adoptium.net/artifactory/api/gpg/key/public \
+            | sudo gpg --dearmor -o /etc/apt/keyrings/adoptium.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/adoptium.gpg] https://packages.adoptium.net/artifactory/deb $(. /etc/os-release && echo "$VERSION_CODENAME") main" \
+            | sudo tee /etc/apt/sources.list.d/adoptium.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq temurin-17-jdk
+          JDK="$(ls -d /usr/lib/jvm/temurin-17-jdk-* | head -1)"
+          if [ ! -x "$JDK/bin/javac" ]; then
+            echo "::error::temurin-17-jdk installed but no javac under $JDK"
+            ls -1 /usr/lib/jvm || true
             exit 1
           fi
-          echo "JAVA_HOME=$pick" >> "$GITHUB_ENV"
-          echo "$pick/bin" >> "$GITHUB_PATH"
-          "$pick/bin/java" -version
+          echo "JAVA_HOME=$JDK" >> "$GITHUB_ENV"
+          echo "$JDK/bin" >> "$GITHUB_PATH"
+          "$JDK/bin/java" -version
 
       - name: Install the Android SDK command-line tools
         # The act image has no Android SDK. The command-line tools are ~150 MB;

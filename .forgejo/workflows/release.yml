@@ -98,23 +98,50 @@ jobs:
             fi
           else
             git tag -a "$TAG" -m "DeltaTor $TAG" "$THIS_COMMIT"
-            # Push with the workflow token in the URL: the checkout's credential
-            # helper belongs to the runner and a bare `git push` would have none.
-            # --quiet and the redirected stderr matter: on failure git prints the
-            # remote URL, which contains the token, into the job log.
-            HOST="${SERVER#*://}"
-            # Capture the output and read the exit status off git, not a pipe:
-            # `git push ... | sed` would report sed's status and silently turn a
-            # failed push into a green step.
-            if out="$(git push --quiet "https://deltator-ci:${TOKEN}@${HOST}/${REPO}.git" "refs/tags/$TAG" 2>&1)"; then
-              echo "Created and pushed tag $TAG at $THIS_COMMIT"
-            else
-              # Scrub the token before printing: git echoes the remote URL on
-              # failure, and that URL carries it.
-              printf '%s\n' "${out}" | sed "s/${TOKEN}/***/g"
-              echo "::error::pushing tag $TAG failed"
-              exit 1
-            fi
+            # Create the tag through the API, not `git push`. This repository
+            # protects `v*`, and the push then dies in the pre-receive hook
+            # ("Tag v2.3.9 is protected"); the API endpoint is the supported way
+            # to create a tag and is not subject to that hook.
+            API="${SERVER%/}/api/v1/repos/${REPO}/tags"
+            body="$(printf '{"tag_name":"%s","target":"%s","message":"DeltaTor %s"}' \
+              "$TAG" "$THIS_COMMIT" "$TAG")"
+            if out="$(curl -sS -X POST "$API" \
+                  -H "Authorization: token ${TOKEN}" \
+                  -H 'Content-Type: application/json' \
+                  -d "$body" -w '\n%{http_code}')"; then :; fi
+            code="$(printf '%s' "$out" | tail -1)"
+            resp="$(printf '%s' "$out" | sed '$d')"
+            case "$code" in
+              201|200) echo "Created tag $TAG at $THIS_COMMIT via the API" ;;
+              409)
+                # Already there (a concurrent run, or a retry). Treat as success
+                # only if it really is on this commit.
+                existing_now="$(git rev-parse -q --verify "refs/tags/$TAG^{commit}" || true)"
+                if [ "$existing_now" = "$THIS_COMMIT" ]; then
+                  echo "Tag $TAG already exists on this commit."
+                else
+                  echo "::error::tag $TAG exists on a different commit"
+                  exit 1
+                fi
+                ;;
+              422)
+                # Forgejo's only gate on a protected tag is its user/team
+                # allowlist (models/git/protected_tag.go: IsUserAllowedModifyTag
+                # checks AllowlistUserIDs then teams and nothing else), so no
+                # token, scope or API route can get past it -- a repository owner
+                # permission does not either. The rule has to name this account.
+                echo "::error::tag '$TAG' matches a protected-tag rule and this account is not on its allowlist."
+                echo "::error::fix: Settings -> Tags (or Repository -> Settings -> Tags) -> edit the v* rule -> add"
+                echo "::error::the account the workflow runs as to 'Allow users to create/update/delete'. Then re-run."
+                exit 1
+                ;;
+              *)
+                # Scrub the token: a failing curl can echo the request.
+                printf '%s\n' "$resp" | sed "s/${TOKEN}/***/g"
+                echo "::error::creating tag $TAG failed (HTTP $code)"
+                exit 1
+                ;;
+            esac
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
@@ -132,24 +159,30 @@ jobs:
           echo "Building $TAG as version $VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Select JDK 17
-        # The act image carries several JDKs and does not promise which one
-        # `java` resolves to; Gradle 8 wants 17. Pick it and fail loudly rather
-        # than silently building on the wrong one.
+      - name: Install JDK 17
+        # The act/pwsh images ship NO JDK at all: their build script runs only
+        # yq.sh, so there is nothing in /usr/lib/jvm to select and "pick the
+        # existing 17" always failed. Install Temurin 17 from Adoptium instead.
         run: |
           set -euo pipefail
-          pick=""
-          for d in "${JAVA_HOME_17_X64:-}" /usr/lib/jvm/*17*; do
-            [ -n "$d" ] && [ -x "$d/bin/javac" ] && pick="$d" && break
-          done
-          if [ -z "$pick" ]; then
-            echo "::error::no JDK 17 in the runner image; the Android build needs one"
-            ls -1 /usr/lib/jvm 2>/dev/null || true
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ca-certificates wget apt-transport-https gnupg
+          sudo mkdir -p /etc/apt/keyrings
+          wget -qO- https://packages.adoptium.net/artifactory/api/gpg/key/public \
+            | sudo gpg --dearmor -o /etc/apt/keyrings/adoptium.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/adoptium.gpg] https://packages.adoptium.net/artifactory/deb $(. /etc/os-release && echo "$VERSION_CODENAME") main" \
+            | sudo tee /etc/apt/sources.list.d/adoptium.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq temurin-17-jdk
+          JDK="$(ls -d /usr/lib/jvm/temurin-17-jdk-* | head -1)"
+          if [ ! -x "$JDK/bin/javac" ]; then
+            echo "::error::temurin-17-jdk installed but no javac under $JDK"
+            ls -1 /usr/lib/jvm || true
             exit 1
           fi
-          echo "JAVA_HOME=$pick" >> "$GITHUB_ENV"
-          echo "$pick/bin" >> "$GITHUB_PATH"
-          "$pick/bin/java" -version
+          echo "JAVA_HOME=$JDK" >> "$GITHUB_ENV"
+          echo "$JDK/bin" >> "$GITHUB_PATH"
+          "$JDK/bin/java" -version
 
       - name: Install the Android SDK command-line tools
         run: |

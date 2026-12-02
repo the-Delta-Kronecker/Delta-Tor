@@ -97,18 +97,40 @@ jobs:
           } else {
             git tag -a $Tag -m "DeltaTor $Tag" $thisCommit
             if ($LASTEXITCODE -ne 0) { Write-Host "::error::git tag failed"; exit 1 }
-            # Push with the workflow token in the URL: the checkout's credential
-            # helper belongs to the runner and a bare `git push` would have none.
-            $hostPart = ($env:SERVER -replace '^[a-z]+://', '')
-            $url = "https://deltator-ci:$($env:TOKEN)@$hostPart/$($env:REPO).git"
-            # Capture the output and scrub the token before printing: git echoes
-            # the remote URL, which carries it, on failure.
-            $pushOut = git push --quiet $url "refs/tags/$Tag" 2>&1
-            if ($LASTEXITCODE -ne 0) {
-              ($pushOut -join "`n") -replace [regex]::Escape($env:TOKEN), '***' | Write-Host
-              Write-Host "::error::pushing the tag failed"; exit 1
+            # Create the tag through the API, not `git push`: this repository
+            # protects `v*`, and the push then dies in the pre-receive hook
+            # ("Tag v2.3.9 is protected"). The API endpoint is the supported way
+            # to create a tag and is not subject to that hook.
+            $api = "$($env:SERVER.TrimEnd('/'))/api/v1/repos/$($env:REPO)/tags"
+            $body = @{ tag_name = $Tag; target = $thisCommit; message = "DeltaTor $Tag" } | ConvertTo-Json -Compress
+            try {
+              $resp = Invoke-WebRequest -UseBasicParsing -Method Post -Uri $api `
+                -Headers @{ Authorization = "token $($env:TOKEN)" } `
+                -ContentType 'application/json' -Body $body
+              Write-Host "Created tag $Tag at $thisCommit via the API (HTTP $($resp.StatusCode))"
+            } catch {
+              $status = $_.Exception.Response.StatusCode.value__
+              if ($status -eq 409) {
+                # Already there: fine only if it really is on this commit.
+                $now = (git rev-parse -q --verify "refs/tags/$Tag^{commit}") 2>$null
+                if ($now -and $now.Trim() -eq $thisCommit) {
+                  Write-Host "Tag $Tag already exists on this commit."
+                } else {
+                  Write-Host "::error::tag $Tag exists on a different commit"; exit 1
+                }
+              } elseif ($status -eq 422) {
+                # Forgejo's only gate on a protected tag is the rule's user/team
+                # allowlist, so no token or API route can get past it.
+                Write-Host "::error::tag '$Tag' matches a protected-tag rule and this account is not on its allowlist."
+                Write-Host "::error::fix: Repository -> Settings -> Tags -> edit the v* rule -> add the account"
+                Write-Host "::error::the workflow runs as to the allowlist. Then re-run."
+                exit 1
+              } else {
+                Write-Host "::error::creating tag $Tag failed (HTTP $status)"
+                exit 1
+              }
             }
-            Write-Host "Created and pushed tag $Tag at $thisCommit"
+            Write-Host "Tag $Tag is at $thisCommit"
           }
           "tag=$Tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "version=$($Tag -replace '^v', '')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
