@@ -2,11 +2,14 @@ name: Release Android
 
 # Manual only, by design: nothing in this repository runs on push any more.
 #
-# Publishing is a deliberate act here, not a side effect of a tag. The tag has to
-# exist *before* this runs -- create it yourself, then dispatch with its name in
-# the `tag` input. The workflow never creates or moves a tag, so a mistyped input
-# cannot leave a junk tag behind, and nothing is published that a human did not
-# name explicitly.
+# Publishing is a deliberate act here, not a side effect of a push. Type the
+# version into the `tag` input and dispatch: the workflow creates the tag itself
+# on the commit it is building, and publishes that.
+#
+# A tag is only ever *created*, never moved: if the tag already exists and points
+# at a different commit, the run fails rather than repointing it, because people
+# may already have downloaded what that tag produced. Re-running the same tag on
+# the same commit just reuses it.
 #
 # Read this before the first run on Codeberg:
 #   * Codeberg's hosted runners are amd64 Linux only, capped at 10 minutes and
@@ -24,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to release, e.g. v2.3.10 (the tag must already exist)'
+        description: 'Version to release, e.g. v2.3.10. Created at the commit this run builds.'
         # Forgejo requires an explicit type on every workflow_dispatch input.
         # GitHub defaults a bare input to string; Forgejo rejects it with
         # `Invalid input type ""` and the Run-workflow form will not submit.
@@ -45,11 +48,77 @@ jobs:
       image: ghcr.io/catthehacker/ubuntu:act-latest
 
     steps:
-      - name: Checkout the tag
+      - name: Checkout
+        # The branch the run was dispatched from, at its current commit: that is
+        # the commit the tag is created on, so there is nothing else to check out.
         uses: https://code.forgejo.org/actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
           fetch-depth: 0
+
+      - name: Create the tag, or reuse one that already matches
+        # The tag is created here, at the commit this run builds. It is only ever
+        # created, never moved: an existing tag on a *different* commit fails the
+        # run, because people may already have downloaded what it produced and
+        # repointing it would make that unreproducible. Re-running the same tag
+        # on the same commit is fine and reuses it.
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          # The workflow token, and the instance/repo it belongs to. Values come
+          # from the `forgejo` context rather than FORGEJO_* environment
+          # variables, which Forgejo does not document as being set.
+          TOKEN: ${{ forgejo.token }}
+          SERVER: ${{ forgejo.server_url }}
+          REPO: ${{ forgejo.repository }}
+        run: |
+          set -euo pipefail
+          TAG="$INPUT_TAG"
+          # Check the shape before anything is pushed: a tag is public and
+          # permanent, so a typo must not leave one behind.
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::tag '$TAG' is not vMAJOR.MINOR.PATCH, e.g. v2.3.10"; exit 1 ;;
+          esac
+
+          git config user.name "deltator-ci"
+          git config user.email "ci@deltator.invalid"
+          THIS_COMMIT="$(git rev-parse HEAD)"
+          git fetch --force --tags
+
+          # Peel to a commit before comparing: an annotated tag's own SHA is not
+          # the SHA of the commit it points at.
+          EXISTING="$(git rev-parse -q --verify "refs/tags/$TAG^{commit}" || true)"
+          if [ -n "$EXISTING" ]; then
+            if [ "$EXISTING" = "$THIS_COMMIT" ]; then
+              echo "Tag $TAG already points at this commit; reusing it."
+            else
+              echo "::error::tag $TAG already exists on $EXISTING, and this run builds $THIS_COMMIT."
+              echo "::error::a published tag is not moved: tag a new version instead."
+              exit 1
+            fi
+          else
+            git tag -a "$TAG" -m "DeltaTor $TAG" "$THIS_COMMIT"
+            # Push with the workflow token in the URL: the checkout's credential
+            # helper belongs to the runner and a bare `git push` would have none.
+            HOST="${SERVER#*://}"
+            git push "https://deltator-ci:${TOKEN}@${HOST}/${REPO}.git" "refs/tags/$TAG"
+            echo "Created and pushed tag $TAG at $THIS_COMMIT"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Work out the version from the tag
+        id: version
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          case "$VERSION" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::tag '$TAG' is not MAJOR.MINOR.PATCH, e.g. v2.3.10"; exit 1 ;;
+          esac
+          echo "Building $TAG as version $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Select JDK 17
         # The act image carries several JDKs and does not promise which one
@@ -99,31 +168,6 @@ jobs:
             "platforms;android-36" \
             "build-tools;36.0.0" \
             "ndk;29.0.14206865"
-
-      - name: Refuse a tag that is not on the checked-out commit
-        # The checkout above already put us on the tag. This proves the tag
-        # really exists and that the shape is vMAJOR.MINOR.PATCH, before ten
-        # minutes of building happens for a name that cannot be released.
-        id: tag
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
-        run: |
-          set -euo pipefail
-          TAG="$INPUT_TAG"
-          case "$TAG" in
-            v[0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "::error::tag '$TAG' is not vMAJOR.MINOR.PATCH, e.g. v2.3.10"; exit 1 ;;
-          esac
-          if ! git rev-parse -q --verify "refs/tags/$TAG^{commit}" >/dev/null; then
-            echo "::error::tag $TAG does not exist in this repository."
-            echo "::error::create the tag yourself, then re-dispatch. This workflow never creates one."
-            exit 1
-          fi
-          if [ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$(git rev-parse HEAD)" ]; then
-            echo "::error::HEAD is not $TAG; the checkout did not land on the tag."
-            exit 1
-          fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Fetch the Tor core (libtor.so) and the default torrc for every ABI
         # Neither is committed: the core comes from the Sign-Function/tor release
@@ -185,26 +229,6 @@ jobs:
             exit 1
           fi
           echo "Keystore opens, and alias $ANDROID_KEY_ALIAS is present."
-
-      - name: Work out the version from the tag
-        # One source of truth: the tag. The APK's own versionCode/versionName is
-        # derived from this, and the checks further down fail the release if the
-        # two ever disagree, so a mis-tagged build cannot ship.
-        id: version
-        env:
-          TAG: ${{ steps.tag.outputs.tag }}
-        run: |
-          set -euo pipefail
-          VERSION="${TAG#v}"
-          # Exactly three numeric parts. The versionCode check below derives its
-          # number the same way Gradle does, and the two disagree on a two-part
-          # version like 2.1, so accept only the form both agree on.
-          case "$VERSION" in
-            [0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "::error::tag '$TAG' is not MAJOR.MINOR.PATCH, e.g. v2.3.10"; exit 1 ;;
-          esac
-          echo "Building $TAG as version $VERSION"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Build signed release APK
         env:

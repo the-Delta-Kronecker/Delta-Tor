@@ -2,14 +2,18 @@ name: Release Windows
 
 # Manual only, by design: nothing in this repository runs on push any more.
 #
-# The tag must already exist -- create it yourself, then dispatch with its name
-# in the `tag` input. This workflow never creates or moves a tag.
+# Type the version into the `tag` input and dispatch: the workflow creates the
+# tag itself on the commit it is building. A tag is only ever *created*, never
+# moved -- an existing tag on a different commit fails the run, because people
+# may already have downloaded what it produced.
 #
 # Two jobs, because the two deliverables need different machines:
 #
 #   portable (Linux, always)   publishes the win-x64 app, stages the payload,
 #                              writes the portable zip and SHA256SUMS. Runs on
-#                              Codeberg's hosted runners, same as Android.
+#                              Codeberg's hosted runners, same as Android. It
+#                              owns the tag: it creates it, so the installer job
+#                              only ever finds one that already exists.
 #   installer (Windows, opt-in) compiles setup.exe with Inno Setup, which is a
 #                              Windows-only program with no Linux build. Off
 #                              unless `with_installer` is ticked, because it
@@ -24,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to release, e.g. v2.0.1 (the tag must already exist)'
+        description: 'Version to release, e.g. v2.0.1. Created at the commit this run builds.'
         type: string
         required: true
         default: ''
@@ -47,38 +51,62 @@ jobs:
       image: ghcr.io/catthehacker/ubuntu:pwsh-latest
 
     steps:
-      - name: Checkout the tag
+      - name: Checkout
+        # The dispatched branch at its current commit: that is where the tag is
+        # created, so there is nothing else to check out.
         uses: https://code.forgejo.org/actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
           fetch-depth: 0
 
-      - name: Refuse a tag that is not on the checked-out commit
-        # Proves the tag exists and that the shape is vMAJOR.MINOR.PATCH, before
-        # ten minutes of building happens for a name that cannot be released.
+      - name: Create the tag, or reuse one that already matches
+        # The tag is created here, at the commit this run builds, and only ever
+        # created: an existing tag on a *different* commit fails the run rather
+        # than being repointed. Re-running the same tag on the same commit
+        # reuses it.
         id: tag
         shell: pwsh
         env:
           INPUT_TAG: ${{ inputs.tag }}
+          TOKEN: ${{ forgejo.token }}
+          SERVER: ${{ forgejo.server_url }}
+          REPO: ${{ forgejo.repository }}
         run: |
           $ErrorActionPreference = 'Stop'
           $Tag = $env:INPUT_TAG
+          # Shape first: a tag is public and permanent, so a typo must not be
+          # pushed at all.
           if ($Tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+') {
             Write-Host "::error::tag '$Tag' is not vMAJOR.MINOR.PATCH, e.g. v2.0.1"; exit 1
           }
-          git rev-parse -q --verify "refs/tags/$Tag^{commit}" *> $null
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "::error::tag $Tag does not exist in this repository."
-            Write-Host "::error::create the tag yourself, then re-dispatch. This workflow never creates one."; exit 1
-          }
-          $tagCommit = (git rev-parse "refs/tags/$Tag^{commit}").Trim()
-          $head = (git rev-parse HEAD).Trim()
-          if ($tagCommit -ne $head) {
-            Write-Host "::error::HEAD is $head but $Tag is $tagCommit; the checkout did not land on the tag."; exit 1
+          git config user.name "deltator-ci"
+          git config user.email "ci@deltator.invalid"
+          $thisCommit = (git rev-parse HEAD).Trim()
+          git fetch --force --tags 2>$null
+
+          # Peel to a commit before comparing: an annotated tag's own SHA is not
+          # the SHA of the commit it points at.
+          $existing = (git rev-parse -q --verify "refs/tags/$Tag^{commit}") 2>$null
+          if ($LASTEXITCODE -eq 0 -and $existing) {
+            $existing = $existing.Trim()
+            if ($existing -eq $thisCommit) {
+              Write-Host "Tag $Tag already points at this commit; reusing it."
+            } else {
+              Write-Host "::error::tag $Tag already exists on $existing, and this run builds $thisCommit."
+              Write-Host "::error::a published tag is not moved: tag a new version instead."; exit 1
+            }
+          } else {
+            git tag -a $Tag -m "DeltaTor $Tag" $thisCommit
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error::git tag failed"; exit 1 }
+            # Push with the workflow token in the URL: the checkout's credential
+            # helper belongs to the runner and a bare `git push` would have none.
+            $hostPart = ($env:SERVER -replace '^[a-z]+://', '')
+            $url = "https://deltator-ci:$($env:TOKEN)@$hostPart/$($env:REPO).git"
+            git push $url "refs/tags/$Tag"
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error::pushing the tag failed"; exit 1 }
+            Write-Host "Created and pushed tag $Tag at $thisCommit"
           }
           "tag=$Tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          $Version = $Tag -replace '^v', ''
-          "version=$Version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$($Tag -replace '^v', '')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Install the .NET SDK 8
         shell: pwsh
@@ -239,6 +267,9 @@ jobs:
     # ticked, so the default run does not sit in the queue waiting for a runner
     # that does not exist.
     if: ${{ inputs.with_installer }}
+    # The portable job creates the tag; waiting on it means the checkout below
+    # finds the tag already pushed instead of racing to create it as well.
+    needs: [portable]
     runs-on: [self-hosted, windows]
 
     env:
@@ -253,7 +284,8 @@ jobs:
 
       - name: Resolve the tag and version
         # Separate jobs do not share `steps`, so this job derives the version
-        # itself rather than reading the portable job's output.
+        # itself. It only *verifies*: the portable job already created the tag
+        # and this job `needs` it, so a missing tag here means something is wrong.
         id: tag
         shell: pwsh
         env:
