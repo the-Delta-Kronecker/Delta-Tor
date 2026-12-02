@@ -455,13 +455,15 @@ Two things differ from a GitHub runner, and both are in the workflows' comments:
   self-hosted Windows runner (`self-hosted,windows`, with the .NET 8 SDK and Inno Setup 6).
   Without it a release still ships the portable build, which is the whole app.
 
-**The workflows create the tag.** Dispatch a release workflow with a version in the `tag`
-input (`v2.3.10`) and it creates and pushes that tag at the commit it is building, then builds
-it. A tag is only ever *created*, never moved: if the name already exists on a different
-commit the run fails rather than repointing it, since people may already have downloaded what
-that tag produced. Re-running the same tag on the same commit reuses it. Publishing is gated
-behind a `publish` input that defaults to off, so a run can create the tag, build and verify
-without anything becoming public.
+**The workflows create and move the tag.** Dispatch a release workflow with a version in the
+`tag` input (`v2.3.10`): the tag is created at the commit the run builds, or, if it already
+exists somewhere else, **moved** to that commit — so re-dispatching a version rebuilds the
+current code. Publishing is gated behind a `publish` input that defaults to off, so a run can
+create the tag, build and verify without anything becoming public.
+
+One caveat: this repository's tag protection rule for `v*` must allowlist the account the
+workflow runs as. Forgejo checks only that allowlist (no token or permission bypasses it), and
+the workflow fails with a message naming the setting if the account is missing.
 
 ### Privacy
 

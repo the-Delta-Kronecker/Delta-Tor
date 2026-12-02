@@ -55,12 +55,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Create the tag, or reuse one that already matches
-        # The tag is created here, at the commit this run builds. It is only ever
-        # created, never moved: an existing tag on a *different* commit fails the
-        # run, because people may already have downloaded what it produced and
-        # repointing it would make that unreproducible. Re-running the same tag
-        # on the same commit is fine and reuses it.
+      - name: Put the tag on this commit, and build it
+        # The tag always ends up on the commit this run builds:
+        #   * tag missing             -> create it here
+        #   * tag already here        -> done
+        #   * tag on another commit   -> move it here (delete + recreate)
+        # Moving is deliberate: re-dispatching a version must rebuild the
+        # current code, not whatever the old tag happened to point at.
         id: tag
         env:
           INPUT_TAG: ${{ inputs.tag }}
@@ -73,70 +74,68 @@ jobs:
         run: |
           set -euo pipefail
           TAG="$INPUT_TAG"
-          # Check the shape before anything is pushed: a tag is public and
+          # Check the shape before anything is written: a tag is public and
           # permanent, so a typo must not leave one behind.
           case "$TAG" in
             v[0-9]*.[0-9]*.[0-9]*) ;;
             *) echo "::error::tag '$TAG' is not vMAJOR.MINOR.PATCH, e.g. v2.3.10"; exit 1 ;;
           esac
 
-          git config user.name "deltator-ci"
-          git config user.email "ci@deltator.invalid"
           THIS_COMMIT="$(git rev-parse HEAD)"
+          API="${SERVER%/}/api/v1/repos/${REPO}/tags"
           git fetch --force --tags
 
           # Peel to a commit before comparing: an annotated tag's own SHA is not
           # the SHA of the commit it points at.
           EXISTING="$(git rev-parse -q --verify "refs/tags/$TAG^{commit}" || true)"
-          if [ -n "$EXISTING" ]; then
-            if [ "$EXISTING" = "$THIS_COMMIT" ]; then
-              echo "Tag $TAG already points at this commit; reusing it."
-            else
-              echo "::error::tag $TAG already exists on $EXISTING, and this run builds $THIS_COMMIT."
-              echo "::error::a published tag is not moved: tag a new version instead."
-              exit 1
-            fi
+
+          if [ "$EXISTING" = "$THIS_COMMIT" ]; then
+            echo "Tag $TAG already points at $THIS_COMMIT; nothing to do."
           else
-            git tag -a "$TAG" -m "DeltaTor $TAG" "$THIS_COMMIT"
-            # Create the tag through the API, not `git push`. This repository
-            # protects `v*`, and the push then dies in the pre-receive hook
-            # ("Tag v2.3.9 is protected"); the API endpoint is the supported way
-            # to create a tag and is not subject to that hook.
-            API="${SERVER%/}/api/v1/repos/${REPO}/tags"
+            if [ -n "$EXISTING" ]; then
+              echo "Tag $TAG is on $EXISTING; moving it to $THIS_COMMIT."
+              # Delete first: a tag cannot be repointed in place. The API is used
+              # for both calls because this repository protects `v*` and a git
+              # push dies in the pre-receive hook.
+              dout="$(curl -sS -X DELETE "${API}/${TAG}" \
+                    -H "Authorization: token ${TOKEN}" -w '\n%{http_code}')" || true
+              dcode="$(printf '%s' "$dout" | tail -1)"
+              case "$dcode" in
+                204|200) echo "Removed the old tag $TAG" ;;
+                422)
+                  echo "::error::tag '$TAG' is protected and this account is not on the rule's allowlist."
+                  echo "::error::fix: Settings -> Tags -> edit the v* rule -> add this account to allowed users."
+                  exit 1 ;;
+                *)
+                  printf '%s\n' "$(printf '%s' "$dout" | sed '$d')" | sed "s/${TOKEN}/***/g"
+                  echo "::error::could not remove the old tag $TAG (HTTP $dcode)"; exit 1 ;;
+              esac
+            fi
+
             body="$(printf '{"tag_name":"%s","target":"%s","message":"DeltaTor %s"}' \
               "$TAG" "$THIS_COMMIT" "$TAG")"
-            if out="$(curl -sS -X POST "$API" \
+            out="$(curl -sS -X POST "$API" \
                   -H "Authorization: token ${TOKEN}" \
                   -H 'Content-Type: application/json' \
-                  -d "$body" -w '\n%{http_code}')"; then :; fi
+                  -d "$body" -w '\n%{http_code}')" || true
             code="$(printf '%s' "$out" | tail -1)"
             resp="$(printf '%s' "$out" | sed '$d')"
             case "$code" in
-              201|200) echo "Created tag $TAG at $THIS_COMMIT via the API" ;;
-              409)
-                # Already there (a concurrent run, or a retry). Treat as success
-                # only if it really is on this commit.
-                existing_now="$(git rev-parse -q --verify "refs/tags/$TAG^{commit}" || true)"
-                if [ "$existing_now" = "$THIS_COMMIT" ]; then
-                  echo "Tag $TAG already exists on this commit."
-                else
-                  echo "::error::tag $TAG exists on a different commit"
-                  exit 1
-                fi
+              201|200)
+                echo "Tag pointed at $THIS_COMMIT via the API"
+                git fetch --force --tags
                 ;;
               422)
                 # Forgejo's only gate on a protected tag is its user/team
                 # allowlist (models/git/protected_tag.go: IsUserAllowedModifyTag
                 # checks AllowlistUserIDs then teams and nothing else), so no
-                # token, scope or API route can get past it -- a repository owner
-                # permission does not either. The rule has to name this account.
+                # token, scope or API route can get past it.
                 echo "::error::tag '$TAG' matches a protected-tag rule and this account is not on its allowlist."
-                echo "::error::fix: Settings -> Tags (or Repository -> Settings -> Tags) -> edit the v* rule -> add"
-                echo "::error::the account the workflow runs as to 'Allow users to create/update/delete'. Then re-run."
+                echo "::error::fix: Settings -> Tags -> edit the v* rule -> add the account"
+                echo "::error::the workflow runs as to 'Allow users to create/update/delete'. Then re-run."
                 exit 1
                 ;;
               *)
-                # Scrub the token: a failing curl can echo the request.
                 printf '%s\n' "$resp" | sed "s/${TOKEN}/***/g"
                 echo "::error::creating tag $TAG failed (HTTP $code)"
                 exit 1
@@ -144,6 +143,16 @@ jobs:
             esac
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "commit=$THIS_COMMIT" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the commit being released
+        # Normally the tag this run just created or found; the build reads this
+        # tree, so a re-dispatch of an older tag rebuilds that tag's code rather
+        # than whatever happens to be on the branch.
+        uses: https://code.forgejo.org/actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.commit }}
+          fetch-depth: 0
 
       - name: Work out the version from the tag
         id: version

@@ -47,6 +47,10 @@ jobs:
   portable:
     runs-on: codeberg-medium
     timeout-minutes: 10
+    # The installer job builds the same commit, taken from here, so the two
+    # deliverables cannot disagree about what version they are.
+    outputs:
+      release_commit: ${{ steps.tag.outputs.commit }}
     container:
       image: ghcr.io/catthehacker/ubuntu:pwsh-latest
 
@@ -58,11 +62,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Create the tag, or reuse one that already matches
-        # The tag is created here, at the commit this run builds, and only ever
-        # created: an existing tag on a *different* commit fails the run rather
-        # than being repointed. Re-running the same tag on the same commit
-        # reuses it.
+      - name: Put the tag on this commit, and build it
+        # The tag always ends up on the commit this run builds:
+        #   * tag missing           -> create it here
+        #   * tag already here      -> done
+        #   * tag on another commit -> move it here (delete + recreate)
+        # Moving is deliberate: re-dispatching a version must rebuild the current
+        # code, not whatever the old tag happened to point at.
         id: tag
         shell: pwsh
         env:
@@ -74,66 +80,72 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $Tag = $env:INPUT_TAG
           # Shape first: a tag is public and permanent, so a typo must not be
-          # pushed at all.
+          # created at all.
           if ($Tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+') {
             Write-Host "::error::tag '$Tag' is not vMAJOR.MINOR.PATCH, e.g. v2.0.1"; exit 1
           }
-          git config user.name "deltator-ci"
-          git config user.email "ci@deltator.invalid"
           $thisCommit = (git rev-parse HEAD).Trim()
+          $api = "$($env:SERVER.TrimEnd('/'))/api/v1/repos/$($env:REPO)/tags"
+          $headers = @{ Authorization = "token $($env:TOKEN)" }
           git fetch --force --tags 2>$null
 
           # Peel to a commit before comparing: an annotated tag's own SHA is not
           # the SHA of the commit it points at.
           $existing = (git rev-parse -q --verify "refs/tags/$Tag^{commit}") 2>$null
-          if ($LASTEXITCODE -eq 0 -and $existing) {
-            $existing = $existing.Trim()
-            if ($existing -eq $thisCommit) {
-              Write-Host "Tag $Tag already points at this commit; reusing it."
-            } else {
-              Write-Host "::error::tag $Tag already exists on $existing, and this run builds $thisCommit."
-              Write-Host "::error::a published tag is not moved: tag a new version instead."; exit 1
-            }
+
+          if ($existing -and $existing.Trim() -eq $thisCommit) {
+            Write-Host "Tag $Tag already points at $thisCommit; nothing to do."
           } else {
-            git tag -a $Tag -m "DeltaTor $Tag" $thisCommit
-            if ($LASTEXITCODE -ne 0) { Write-Host "::error::git tag failed"; exit 1 }
-            # Create the tag through the API, not `git push`: this repository
-            # protects `v*`, and the push then dies in the pre-receive hook
-            # ("Tag v2.3.9 is protected"). The API endpoint is the supported way
-            # to create a tag and is not subject to that hook.
-            $api = "$($env:SERVER.TrimEnd('/'))/api/v1/repos/$($env:REPO)/tags"
+            if ($existing) {
+              Write-Host "Tag $Tag is on $($existing.Trim()); moving it to $thisCommit."
+              # Delete first: a tag cannot be repointed in place. The API is used
+              # for both calls because this repository protects `v*` and a git
+              # push dies in the pre-receive hook.
+              try {
+                Invoke-WebRequest -UseBasicParsing -Method Delete -Uri "$api/$Tag" -Headers $headers | Out-Null
+                Write-Host "Removed the old tag $Tag"
+              } catch {
+                $status = $_.Exception.Response.StatusCode.value__
+                if ($status -eq 422) {
+                  Write-Host "::error::tag '$Tag' is protected and this account is not on the rule's allowlist."
+                  Write-Host "::error::fix: Settings -> Tags -> edit the v* rule -> add this account to allowed users."
+                } else {
+                  Write-Host "::error::could not remove the old tag $Tag (HTTP $status)"
+                }
+                exit 1
+              }
+            }
             $body = @{ tag_name = $Tag; target = $thisCommit; message = "DeltaTor $Tag" } | ConvertTo-Json -Compress
             try {
               $resp = Invoke-WebRequest -UseBasicParsing -Method Post -Uri $api `
-                -Headers @{ Authorization = "token $($env:TOKEN)" } `
-                -ContentType 'application/json' -Body $body
-              Write-Host "Created tag $Tag at $thisCommit via the API (HTTP $($resp.StatusCode))"
+                -Headers $headers -ContentType 'application/json' -Body $body
+              Write-Host "Tag pointed at $thisCommit via the API (HTTP $($resp.StatusCode))"
+              git fetch --force --tags 2>$null
             } catch {
               $status = $_.Exception.Response.StatusCode.value__
-              if ($status -eq 409) {
-                # Already there: fine only if it really is on this commit.
-                $now = (git rev-parse -q --verify "refs/tags/$Tag^{commit}") 2>$null
-                if ($now -and $now.Trim() -eq $thisCommit) {
-                  Write-Host "Tag $Tag already exists on this commit."
-                } else {
-                  Write-Host "::error::tag $Tag exists on a different commit"; exit 1
-                }
-              } elseif ($status -eq 422) {
+              if ($status -eq 422) {
                 # Forgejo's only gate on a protected tag is the rule's user/team
                 # allowlist, so no token or API route can get past it.
                 Write-Host "::error::tag '$Tag' matches a protected-tag rule and this account is not on its allowlist."
                 Write-Host "::error::fix: Repository -> Settings -> Tags -> edit the v* rule -> add the account"
                 Write-Host "::error::the workflow runs as to the allowlist. Then re-run."
-                exit 1
               } else {
                 Write-Host "::error::creating tag $Tag failed (HTTP $status)"
-                exit 1
               }
+              exit 1
             }
-            Write-Host "Tag $Tag is at $thisCommit"
           }
           "tag=$Tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "commit=$thisCommit" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "version=$($Tag -replace '^v', '')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Check out the commit being released
+        # The build reads this tree, so re-dispatching a version rebuilds the
+        # current code rather than whatever the old tag pointed at.
+        uses: https://code.forgejo.org/actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.commit }}
+          fetch-depth: 0
 
       - name: Install the .NET SDK 8
         shell: pwsh
@@ -303,16 +315,17 @@ jobs:
       HAS_SIGNING_CERT: ${{ secrets.WINDOWS_CERT_BASE64 != '' && secrets.WINDOWS_CERT_PASSWORD != '' && 'true' || 'false' }}
 
     steps:
-      - name: Checkout the tag
+      - name: Checkout the commit the portable job released
         uses: https://code.forgejo.org/actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          # The portable job owns the tag; this job builds the same commit, taken
+          # from its output so the two deliverables can never disagree.
+          ref: ${{ needs.portable.outputs.release_commit }}
           fetch-depth: 0
 
       - name: Resolve the tag and version
-        # Separate jobs do not share `steps`, so this job derives the version
-        # itself. It only *verifies*: the portable job already created the tag
-        # and this job `needs` it, so a missing tag here means something is wrong.
+        # Separate jobs do not share `steps`, so this job derives the values
+        # itself rather than reading the portable job's step outputs.
         id: tag
         shell: pwsh
         env:
@@ -326,11 +339,6 @@ jobs:
           git rev-parse -q --verify "refs/tags/$Tag^{commit}" *> $null
           if ($LASTEXITCODE -ne 0) {
             Write-Host "::error::tag $Tag does not exist in this repository."; exit 1
-          }
-          $tagCommit = (git rev-parse "refs/tags/$Tag^{commit}").Trim()
-          $head = (git rev-parse HEAD).Trim()
-          if ($tagCommit -ne $head) {
-            Write-Host "::error::HEAD is $head but $Tag is $tagCommit; the checkout did not land on the tag."; exit 1
           }
           "tag=$Tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "version=$($Tag -replace '^v', '')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
