@@ -9,6 +9,11 @@
          and the WinForms/WPF type sets never collide. -->
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- CI builds this on Linux: Codeberg hosts no Windows runner, and .NET can
+         cross-compile the win-x64 output from Linux. The property is what tells
+         the SDK that the Windows targeting pack may be downloaded rather than
+         assembled from a local Windows install; it is a no-op on Windows. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>

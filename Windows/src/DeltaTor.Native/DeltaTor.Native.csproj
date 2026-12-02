@@ -6,6 +6,9 @@
          wrapper project matches both. -->
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
+    <!-- Built on Linux in CI (Codeberg has no Windows runner); see the same
+         property in DeltaTor.App.csproj. No-op on Windows. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>

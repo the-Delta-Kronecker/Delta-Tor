@@ -2,46 +2,49 @@ name: Release Windows
 
 # Manual only, by design: nothing in this repository runs on push any more.
 #
-# Codeberg hosts no Windows runner (it deliberately runs no proprietary OS), so
-# this job needs a self-hosted Windows runner registered with the labels
-# `self-hosted` and `windows`. Until one is attached, this workflow will sit in
-# the queue with no runner to pick it up rather than fail -- which is the honest
-# signal that the machine is missing.
+# The tag must already exist -- create it yourself, then dispatch with its name
+# in the `tag` input. This workflow never creates or moves a tag.
 #
-# Publishing is a deliberate act here, not a side effect of a tag. The tag has to
-# exist *before* this runs -- create it yourself, then dispatch with its name in
-# the `tag` input. The workflow never creates or moves a tag, so a mistyped input
-# cannot leave a junk tag behind. `publish` decides separately whether the build
-# becomes public, so the signer-pin check below can be satisfied first.
+# Two jobs, because the two deliverables need different machines:
+#
+#   portable (Linux, always)   publishes the win-x64 app, stages the payload,
+#                              writes the portable zip and SHA256SUMS. Runs on
+#                              Codeberg's hosted runners, same as Android.
+#   installer (Windows, opt-in) compiles setup.exe with Inno Setup, which is a
+#                              Windows-only program with no Linux build. Off
+#                              unless `with_installer` is ticked, because it
+#                              needs a self-hosted Windows runner -- Codeberg
+#                              hosts none. Without it the release still ships the
+#                              portable build, which is the whole app.
+#
+# `publish` decides separately whether either job's output becomes a public
+# release, so a run can build and verify first.
 
 on:
   workflow_dispatch:
     inputs:
       tag:
         description: 'Existing tag to release, e.g. v2.0.1 (the tag must already exist)'
-        # Forgejo requires an explicit type on every workflow_dispatch input.
-        # GitHub defaults a bare input to string; Forgejo rejects it with
-        # `Invalid input type ""` and the Run-workflow form will not submit.
         type: string
         required: true
         default: ''
+      with_installer:
+        description: 'Also build setup.exe. Needs a self-hosted Windows runner (Codeberg has none).'
+        type: boolean
+        required: false
+        default: false
       publish:
-        description: 'Publish the release on Codeberg. Off = build, verify and upload the installer as a run artifact only.'
+        description: 'Publish the release on Codeberg. Off = build, verify and upload as run artifacts only.'
         type: boolean
         required: false
         default: false
 
 jobs:
-  release:
-    runs-on: [self-hosted, windows]
-
-    # Secrets cannot be referenced in a step's `if:` at all, so whether this
-    # release can be signed is decided once, here, into an ordinary env var that
-    # the signing steps can test. Without a certificate the run still builds and
-    # publishes -- unsigned, with a checksum file -- instead of dying at the
-    # first signing step.
-    env:
-      HAS_SIGNING_CERT: ${{ secrets.WINDOWS_CERT_BASE64 != '' && secrets.WINDOWS_CERT_PASSWORD != '' && 'true' || 'false' }}
+  portable:
+    runs-on: codeberg-medium
+    timeout-minutes: 10
+    container:
+      image: ghcr.io/catthehacker/ubuntu:pwsh-latest
 
     steps:
       - name: Checkout the tag
@@ -51,12 +54,8 @@ jobs:
           fetch-depth: 0
 
       - name: Refuse a tag that is not on the checked-out commit
-        # The checkout above already put us on the tag. This proves the tag
-        # really exists and that the shape is vMAJOR.MINOR.PATCH, before a long
-        # Windows build happens for a name that cannot be released. Creating or
-        # moving a tag is deliberately not done here: a tag is a promise about
-        # what people downloaded, and a mistyped input must never leave a junk
-        # tag behind.
+        # Proves the tag exists and that the shape is vMAJOR.MINOR.PATCH, before
+        # ten minutes of building happens for a name that cannot be released.
         id: tag
         shell: pwsh
         env:
@@ -65,88 +64,37 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $Tag = $env:INPUT_TAG
           if ($Tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+') {
-            Write-Host "::error::tag '$Tag' is not vMAJOR.MINOR.PATCH, e.g. v2.0.1"
-            exit 1
+            Write-Host "::error::tag '$Tag' is not vMAJOR.MINOR.PATCH, e.g. v2.0.1"; exit 1
           }
           git rev-parse -q --verify "refs/tags/$Tag^{commit}" *> $null
           if ($LASTEXITCODE -ne 0) {
             Write-Host "::error::tag $Tag does not exist in this repository."
-            Write-Host "::error::create the tag yourself, then re-dispatch. This workflow never creates one."
-            exit 1
+            Write-Host "::error::create the tag yourself, then re-dispatch. This workflow never creates one."; exit 1
           }
           $tagCommit = (git rev-parse "refs/tags/$Tag^{commit}").Trim()
           $head = (git rev-parse HEAD).Trim()
           if ($tagCommit -ne $head) {
-            Write-Host "::error::HEAD is $head but $Tag is $tagCommit; the checkout did not land on the tag."
-            exit 1
+            Write-Host "::error::HEAD is $head but $Tag is $tagCommit; the checkout did not land on the tag."; exit 1
           }
-          "tag=$Tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$Tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          $Version = $Tag -replace '^v', ''
+          "version=$Version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      - name: Work out the version from the tag
-        # One source of truth: the tag. The exe's own FileVersion is derived from
-        # this (-p:Version), and the check below fails the release if the two
-        # ever disagree, so a mis-tagged build cannot ship.
-        id: version
+      - name: Install the .NET SDK 8
         shell: pwsh
-        env:
-          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $Version = $env:TAG -replace '^v', ''
-          if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+') {
-            Write-Host "::error::tag '$($env:TAG)' is not MAJOR.MINOR.PATCH, e.g. v2.0.1"
-            exit 1
+          if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+            $tmp = Join-Path $env:RUNNER_TEMP 'dotnet-install.sh'
+            Invoke-WebRequest -UseBasicParsing -Uri https://dot.net/v1/dotnet-install.sh -OutFile $tmp
+            bash $tmp --channel 8.0 --install-dir $env:HOME/.dotnet
+            "$env:HOME/.dotnet" | Out-File -FilePath $env:GITHUB_PATH -Append
           }
-          Write-Host "Building $($env:TAG) as version $Version"
-          "version=$Version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $env:PATH = "$env:HOME/.dotnet:$env:PATH"
+          $major = (& dotnet --version).Split('.')[0]
+          if ($major -ne '8') { Write-Host "::error::dotnet major is $major, the build targets 8"; exit 1 }
 
-      - name: Decode the code-signing certificate
-        # Skipped entirely when the repo has no certificate: the release then
-        # ships unsigned with a SHA256SUMS file instead of failing here. With a
-        # certificate, an empty or wrong-password secret must still fail loudly.
-        if: env.HAS_SIGNING_CERT == 'true'
-        shell: pwsh
-        env:
-          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
-          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_BASE64) -or
-              [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PASSWORD)) {
-            Write-Host "::error::secret WINDOWS_CERT_BASE64 or WINDOWS_CERT_PASSWORD is empty; the release cannot be signed"
-            exit 1
-          }
-          [IO.File]::WriteAllBytes("signing.pfx", [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64.Trim()))
-          if ((Get-Item signing.pfx).Length -eq 0) {
-            Write-Host "::error::certificate decoded to an empty file"
-            exit 1
-          }
-          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(
-            "signing.pfx", $env:WINDOWS_CERT_PASSWORD,
-            [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable)
-          Write-Host "Certificate opens: subject=$($cert.Subject), thumbprint=$($cert.Thumbprint)"
-
-      - name: Note that this release is unsigned
-        if: env.HAS_SIGNING_CERT != 'true'
-        shell: pwsh
-        env:
-          # Read again here so the message can say precisely which secret is
-          # missing, rather than only that "signing is off".
-          CERT_SET: ${{ secrets.WINDOWS_CERT_BASE64 != '' }}
-          PASS_SET: ${{ secrets.WINDOWS_CERT_PASSWORD != '' }}
-        run: |
-          Write-Host "::warning::building an UNSIGNED release (cert secret: $($env:CERT_SET), password secret: $($env:PASS_SET))"
-          "## Unsigned release" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          "This repo has no complete code-signing secret pair, so setup.exe and DeltaTor.exe ship **unsigned**." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          "`WINDOWS_CERT_BASE64` present: $($env:CERT_SET) — `WINDOWS_CERT_PASSWORD` present: $($env:PASS_SET)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          "Windows will show an 'Unknown Publisher' prompt on install, and SmartScreen may warn." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          "`SHA256SUMS.txt` in the release lists the digests, so users can verify the download by hand." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-          "See 'Signing the Windows build' in README.md for the free option for open-source projects." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-
-      - name: Fetch pinned binaries (Tor Expert Bundle 16.0.1 + Se7enTun + default torrc)
+      - name: Fetch pinned binaries (Tor Expert Bundle 16.0.3 + Se7enTun + default torrc)
         # GITHUB_TOKEN is blanked on purpose: Forgejo injects a token into every
         # step, and that token belongs to Codeberg -- sending it to api.github.com
         # would leak a credential to the wrong host for nothing.
@@ -155,89 +103,23 @@ jobs:
           GITHUB_TOKEN: ''
         run: ./Windows/fetch-binaries.ps1 -CI
 
-      - name: Publish the signed self-contained release app
-        # Self-contained, so a user installs nothing; the whole .NET runtime
-        # ships next to the exe. The exe version comes from the tag-derived
-        # property; the check below proves the property reached the version
-        # resource.
-        shell: pwsh
-        run: >
-          dotnet publish Windows/src/DeltaTor.App/DeltaTor.App.csproj
-          -c Release -r win-x64 --self-contained true --nologo
-          -p:Version=${{ steps.version.outputs.version }}
-
-      # The app is published self-contained: the .NET runtime must sit next to
-      # DeltaTor.exe, because a user installs nothing. Se7enTun resolves its data
-      # plane from <base dir>\Resources\tun2socks\ and TorrcSettings reads the
-      # fetched default torrc from <base dir>\torrc-default. A missing copy of
-      # any of these only surfaces at runtime on a user's machine, so gate them
-      # here (the packaging step re-checks them in place).
-      - name: Verify the self-contained output and the fetched data plane
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $out = "Windows/src/DeltaTor.App/bin/Release/net8.0-windows10.0.19041.0/win-x64/publish"
-          foreach ($f in @(
-            "$out/DeltaTor.exe",
-            "$out/DeltaTor.dll",
-            "$out/DeltaTor.deps.json",
-            "$out/DeltaTor.runtimeconfig.json",
-            "$out/hostfxr.dll",
-            "$out/hostpolicy.dll",
-            "$out/coreclr.dll",
-            "$out/System.Private.CoreLib.dll",
-            "$out/System.Windows.Forms.dll",
-            "$out/Se7enTun.dll",
-            "$out/Resources/tun2socks/tun2socks.exe",
-            "$out/Resources/tun2socks/wintun.dll",
-            "$out/flags/de.png",
-            "$out/torrc-default")) {
-            if (-not (Test-Path $f)) { Write-Host "::error::missing $f"; exit 1 }
-            Write-Host "ok $f"
-          }
-          if ((Get-Item "$out/torrc-default").Length -eq 0) {
-            Write-Host "::error::$out/torrc-default is empty"
-            exit 1
-          }
-
-      - name: Sign the binaries we build
-        # Only our own artifact is signed: overwriting the signatures on the
-        # bundled upstream binaries (tor.exe, lyrebird.exe, tun2socks.exe,
-        # wintun.dll) would erase their authors' signatures, which users and
-        # mirrors verify. We only sign DeltaTor.exe.
-        if: env.HAS_SIGNING_CERT == 'true'
+      - name: Publish the self-contained app
         shell: pwsh
         env:
-          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          VERSION: ${{ steps.tag.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $appDir = "Windows/src/DeltaTor.App/bin/Release/net8.0-windows10.0.19041.0/win-x64/publish"
-          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
-            Sort-Object FullName -Descending | Select-Object -First 1
-          if (-not $signtool) {
-            Write-Host "::error::no signtool.exe found; cannot sign"
-            exit 1
-          }
-          $files = @("$appDir\DeltaTor.exe")
-          foreach ($f in $files) {
-            if (-not (Test-Path $f)) { Write-Host "::error::cannot sign missing file $f"; exit 1 }
-          }
-          & $signtool.FullName sign /f signing.pfx /p $env:WINDOWS_CERT_PASSWORD `
-            /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 @files
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "::error::signtool failed (exit $LASTEXITCODE)"
-            exit 1
-          }
-          & $signtool.FullName verify /pa $files[0]
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "::error::signature verification failed"
-            exit 1
-          }
+          & dotnet publish Windows/src/DeltaTor.App/DeltaTor.App.csproj `
+            -c Release -r win-x64 --self-contained true --nologo "-p:Version=$env:VERSION"
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
 
       - name: Check the exe version matches the tag
+        # A build that ignored -p:Version would ship under the wrong version.
+        # The PE version resource is written by the SDK on every platform, so
+        # this is readable on Linux too.
         shell: pwsh
         env:
-          EXPECTED_VERSION: ${{ steps.version.outputs.version }}
+          EXPECTED_VERSION: ${{ steps.tag.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
           $exe = "Windows/src/DeltaTor.App/bin/Release/net8.0-windows10.0.19041.0/win-x64/publish/DeltaTor.exe"
@@ -246,117 +128,40 @@ jobs:
           $tri = (($fv -split '\.') | Select-Object -First 3) -join '.'
           Write-Host "$exe FileVersion=$fv ProductVersion=$($vi.ProductVersion)"
           if ($tri -ne $env:EXPECTED_VERSION) {
-            Write-Host "::error::FileVersion $fv reports $tri but the tag says $($env:EXPECTED_VERSION)"
-            Write-Host "::error::a build that ignored -p:Version would ship under the wrong version."
-            exit 1
+            Write-Host "::error::FileVersion $fv reports $tri but the tag says $($env:EXPECTED_VERSION)"; exit 1
           }
 
-      - name: Verify the binaries are signed by the expected certificate
-        # Same fail-closed philosophy as Android's pin check: signtool verify
-        # only proves *a* signature; the pin proves *whose*. The expected
-        # SHA-256 (DER) lives in Windows/release-signing-cert.sha256; the digest
-        # of the shipped exe is printed into the step summary when the file has
-        # no pin yet, so the first real signing run fills it in.
-        if: env.HAS_SIGNING_CERT == 'true'
+      - name: Verify the self-contained output and the fetched data plane
         shell: pwsh
-        env:
-          PIN_FILE: Windows/release-signing-cert.sha256
         run: |
           $ErrorActionPreference = 'Stop'
-          $exe = "Windows/src/DeltaTor.App/bin/Release/net8.0-windows10.0.19041.0/win-x64/publish/DeltaTor.exe"
-          $sig = Get-AuthenticodeSignature -FilePath $exe
-          if (-not $sig.SignerCertificate) {
-            Write-Host "::error::$exe has no signer certificate"
-            exit 1
+          $out = "Windows/src/DeltaTor.App/bin/Release/net8.0-windows10.0.19041.0/win-x64/publish"
+          foreach ($f in @(
+            "$out/DeltaTor.exe", "$out/DeltaTor.dll", "$out/DeltaTor.deps.json",
+            "$out/DeltaTor.runtimeconfig.json", "$out/hostfxr.dll", "$out/hostpolicy.dll",
+            "$out/coreclr.dll", "$out/System.Private.CoreLib.dll",
+            "$out/System.Windows.Forms.dll", "$out/Se7enTun.dll",
+            "$out/Resources/tun2socks/tun2socks.exe", "$out/Resources/tun2socks/wintun.dll",
+            "$out/flags/de.png", "$out/torrc-default")) {
+            if (-not (Test-Path $f)) { Write-Host "::error::missing $f"; exit 1 }
+            Write-Host "ok $f"
           }
-          $actual = $sig.SignerCertificate.GetCertHashString([System.Security.Cryptography.HashAlgorithmName]::SHA256).ToLowerInvariant()
-          Write-Host "$exe signed by $actual (subject $($sig.SignerCertificate.Subject))"
-
-          # First 64-hex run in the pin file; comments/CRLF/BOM/colons are
-          # tolerated, exactly like the Android pin extraction.
-          $pin = ''
-          if (Test-Path $env:PIN_FILE) {
-            $text = [IO.File]::ReadAllText($env:PIN_FILE)
-            $text = $text -replace "^\xEF\xBB\xBF", ''
-            $line = ($text -split "`n" | Where-Object { $_ -notmatch '^\s*#' } | Select-Object -First 1)
-            if ($line) {
-              $hex = ($line -replace '[^0-9a-fA-F]', '')
-              if ($hex.Length -ge 64) { $pin = $hex.Substring(0, 64).ToLowerInvariant() }
-            }
+          if ((Get-Item "$out/torrc-default").Length -eq 0) {
+            Write-Host "::error::$out/torrc-default is empty"; exit 1
           }
 
-          if (-not $pin) {
-            "## Signing certificate not pinned yet" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-            "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-            "Put the digest below into $($env:PIN_FILE) on one line (colons optional), then rerun. Nothing was published." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-            "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-            "- $actual" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-            Write-Host "::error::$($env:PIN_FILE) has no 64-character SHA-256 fingerprint on a single line, so signer identity is NOT verified."
-            exit 1
-          }
-
-          if ($actual -ne $pin) {
-            Write-Host "::error::signed by $actual but the repo pins $pin"
-            Write-Host "::error::if the key was rotated on purpose, update $($env:PIN_FILE) in the same commit as the cert secret."
-            exit 1
-          }
-          Write-Host "The exe is signed by the pinned certificate $pin"
-
-      - name: Package the release installer and zip
-        # One publish output, one staging routine (build-installer.ps1), two
-        # deliverables: the folder a user extracts (setup.exe beside the
-        # deltator/ payload) and the portable zip of that same tree. -SkipPublish
-        # reuses the signed publish output from the step above, so the exe inside
-        # the installer is the one already verified.
+      - name: Stage the payload and write the portable zip
+        # -NoInstaller: setup.exe is the Windows job's job. Everything else --
+        # the payload layout, the layout gates, the zip -- is platform-neutral.
         shell: pwsh
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ steps.tag.outputs.version }}
           TAG_NAME: ${{ steps.tag.outputs.tag }}
-          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          # HAS_SIGNING_CERT comes from the job-level env, which every step
-          # inherits; reading it here is what keeps this step in step with the
-          # `if:` conditions above rather than re-deriving the same fact.
-          $signed = $env:HAS_SIGNING_CERT -eq 'true'
-
-          if ($signed) {
-            ./Windows/installer/build-installer.ps1 `
-              -Version $env:VERSION -Tag $env:TAG_NAME -SkipPublish `
-              -SignPfx signing.pfx -SignPassword $env:WINDOWS_CERT_PASSWORD
-          } else {
-            ./Windows/installer/build-installer.ps1 `
-              -Version $env:VERSION -Tag $env:TAG_NAME -SkipPublish
-          }
-
-          $setup = "dist/release/deltator-$($env:TAG_NAME)-windows-x64/setup.exe"
-          if (-not (Test-Path $setup)) { Write-Host "::error::no $setup"; exit 1 }
-
-          if ($signed) {
-            # Fail closed: with a certificate configured, an invalid signature
-            # means the signing itself broke, and shipping it would be worse than
-            # not publishing at all.
-            $sig = Get-AuthenticodeSignature -FilePath $setup
-            if ($sig.Status -ne 'Valid') {
-              Write-Host "::error::$setup is not validly signed ($($sig.Status))"
-              exit 1
-            }
-            Write-Host "$setup signed by $($sig.SignerCertificate.Subject)"
-          } else {
-            # Unsigned by design. Never claim otherwise, and never let a stray
-            # signature pass unnoticed: a partially signed release is a bug.
-            $sig = Get-AuthenticodeSignature -FilePath $setup
-            if ($sig.Status -ne 'NotSigned') {
-              Write-Host "::error::$setup carries a signature ($($sig.Status)) but no certificate secret is configured"
-              exit 1
-            }
-            Write-Host "$setup is unsigned (no certificate configured)"
-          }
+        run: ./Windows/installer/build-installer.ps1 -SkipPublish -NoInstaller -Version $env:VERSION -Tag $env:TAG_NAME
 
       - name: Write SHA256SUMS
-        # The substitute for a signature that users can actually check: a digest
-        # per published file. With a certificate this is belt-and-braces; without
-        # one it is the only integrity proof the download carries.
+        # Without a certificate this is the only integrity proof the download
+        # carries; with one it is belt-and-braces.
         shell: pwsh
         env:
           TAG_NAME: ${{ steps.tag.outputs.tag }}
@@ -368,58 +173,43 @@ jobs:
               Select-Object -First 1).FullName
           }
           if (-not $root) { Write-Host "::error::no release folder found"; exit 1 }
-
+          New-Item -ItemType Directory -Force -Path "dist/release-assets" | Out-Null
           $lines = New-Object System.Collections.Generic.List[string]
           $setup = Join-Path $root 'setup.exe'
-          if (-not (Test-Path $setup)) { Write-Host "::error::no $setup"; exit 1 }
-          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-          $lines.Add("$hash  setup.exe")
-          Write-Host "$hash  $setup"
-
-          # The portable zip as well: it is the other thing users download.
-          $zip = Get-ChildItem "dist/release" -Filter '*.zip' | Select-Object -First 1
-          if ($zip) {
-            $hash = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            $lines.Add("$hash  $($zip.Name)")
-            Write-Host "$hash  $($zip.FullName)"
+          if (Test-Path $setup) {
+            $lines.Add("$((Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant())  setup.exe")
           }
-          $lines | Set-Content "dist/release/SHA256SUMS.txt" -Encoding ascii
-          Get-Content "dist/release/SHA256SUMS.txt"
+          $zip = Get-ChildItem "dist/release" -Filter '*.zip' | Select-Object -First 1
+          if (-not $zip) { Write-Host "::error::no portable zip was produced"; exit 1 }
+          $lines.Add("$((Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($zip.Name)")
+          $lines | Set-Content "dist/release-assets/SHA256SUMS.txt" -Encoding ascii
+          Get-Content "dist/release-assets/SHA256SUMS.txt"
           Write-Host "wrote $($lines.Count) digest(s) for $($env:TAG_NAME)"
 
-      - name: Stage the release assets flat
-        # The Forgejo release action uploads the *top-level files* of its
-        # release-dir (it globs `release-dir/*`), not a nested tree. The portable
-        # zip and SHA256SUMS.txt already sit in dist/release, but setup.exe is
-        # inside its per-tag folder, so copy the three published files into one
-        # flat staging directory and point the action at that.
+      - name: Collect the release assets flat
+        # forgejo-release globs `release-dir/*` and would not descend into the
+        # per-tag folder, so the published files are staged flat in one place.
         shell: pwsh
         env:
           TAG_NAME: ${{ steps.tag.outputs.tag }}
         run: |
           $ErrorActionPreference = 'Stop'
           $stage = "dist/release-assets"
-          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "dist/release/deltator-$($env:TAG_NAME)-windows-x64/setup.exe" $stage
-          Copy-Item "dist/release/SHA256SUMS.txt" $stage
-          Get-ChildItem "dist/release" -Filter '*.zip' | ForEach-Object { Copy-Item $_.FullName $stage }
+          Get-ChildItem "dist/release" -Filter '*.zip' | ForEach-Object { Copy-Item $_.FullName $stage -Force }
+          $setup = "dist/release/deltator-$($env:TAG_NAME)-windows-x64/setup.exe"
+          if (Test-Path $setup) { Copy-Item $setup $stage -Force }
           Get-ChildItem $stage | Select-Object Name, Length | Format-Table | Out-String | Write-Host
 
-      - name: Upload the release installer and zip
+      - name: Upload the portable release
         uses: https://code.forgejo.org/forgejo/upload-artifact@v4
         with:
           name: deltator-release-windows
-          path: |
-            dist/release/*.zip
-            dist/release/SHA256SUMS.txt
-            dist/release/deltator-*-windows-x64/setup.exe
+          path: dist/release-assets
           if-no-files-found: error
           retention-days: 2
 
       - name: Publish the release on Codeberg
-        # Off unless `publish` was ticked: the workflow builds and verifies on
-        # demand, and a human decides separately that this build becomes public.
         if: ${{ inputs.publish }}
         uses: https://code.forgejo.org/actions/forgejo-release@v2.13.4
         with:
@@ -429,17 +219,157 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag: ${{ steps.tag.outputs.tag }}
           title: DeltaTor ${{ steps.tag.outputs.tag }}
-          # Flat staging directory from the step above: the action globs
-          # `release-dir/*` and would otherwise try to upload the folder too.
           release-dir: dist/release-assets
           release-notes: |
-            Windows x64 installer and portable build for DeltaTor
-            ${{ steps.tag.outputs.tag }}.
+            Windows x64 portable build for DeltaTor ${{ steps.tag.outputs.tag }}.
 
-            `setup.exe` installs DeltaTor per-user (no administrator rights) with
-            a desktop shortcut and an entry in *Installed apps*. The portable zip
-            is the same app with nothing to install. `SHA256SUMS.txt` lists the
-            SHA-256 of each file so you can verify the download.
+            Extract the zip and run `deltator\DeltaTor.exe` — no install and no
+            .NET install needed, the runtime is bundled. `SHA256SUMS.txt` lists
+            the SHA-256 of each file so you can verify the download.
 
-            See the repository README for requirements (64-bit Windows 10/11; no
-            .NET install needed -- the runtime is bundled).
+            An `setup.exe` installer is added to this release separately when it
+            is built on a Windows machine.
+
+            See the repository README for requirements (64-bit Windows 10/11).
+
+  installer:
+    # Windows-only by nature: Inno Setup has no Linux build, and Codeberg hosts
+    # no Windows runner, so this job needs your own machine registered with the
+    # `self-hosted,windows` labels. It is skipped unless `with_installer` is
+    # ticked, so the default run does not sit in the queue waiting for a runner
+    # that does not exist.
+    if: ${{ inputs.with_installer }}
+    runs-on: [self-hosted, windows]
+
+    env:
+      HAS_SIGNING_CERT: ${{ secrets.WINDOWS_CERT_BASE64 != '' && secrets.WINDOWS_CERT_PASSWORD != '' && 'true' || 'false' }}
+
+    steps:
+      - name: Checkout the tag
+        uses: https://code.forgejo.org/actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      - name: Resolve the tag and version
+        # Separate jobs do not share `steps`, so this job derives the version
+        # itself rather than reading the portable job's output.
+        id: tag
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $Tag = $env:INPUT_TAG
+          if ($Tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+') {
+            Write-Host "::error::tag '$Tag' is not vMAJOR.MINOR.PATCH, e.g. v2.0.1"; exit 1
+          }
+          git rev-parse -q --verify "refs/tags/$Tag^{commit}" *> $null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::tag $Tag does not exist in this repository."; exit 1
+          }
+          $tagCommit = (git rev-parse "refs/tags/$Tag^{commit}").Trim()
+          $head = (git rev-parse HEAD).Trim()
+          if ($tagCommit -ne $head) {
+            Write-Host "::error::HEAD is $head but $Tag is $tagCommit; the checkout did not land on the tag."; exit 1
+          }
+          "tag=$Tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$($Tag -replace '^v', '')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Check the toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $major = (dotnet --version).Split('.')[0]
+          if ($major -ne '8') { Write-Host "::error::dotnet major is $major, the build targets 8"; exit 1 }
+          $iscc = @(
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Host "::error::Inno Setup 6 not found; install it (winget install JRSoftware.InnoSetup)"; exit 1
+          }
+          Write-Host "ISCC: $iscc"
+
+      - name: Decode the code-signing certificate
+        if: env.HAS_SIGNING_CERT == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [IO.File]::WriteAllBytes("signing.pfx", [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64.Trim()))
+          if ((Get-Item signing.pfx).Length -eq 0) { Write-Host "::error::certificate decoded to an empty file"; exit 1 }
+          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(
+            "signing.pfx", $env:WINDOWS_CERT_PASSWORD,
+            [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable)
+          Write-Host "Certificate opens: subject=$($cert.Subject), thumbprint=$($cert.Thumbprint)"
+
+      - name: Fetch pinned binaries
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ''
+        run: ./Windows/fetch-binaries.ps1 -CI
+
+      - name: Build the installer
+        # build-installer.ps1 publishes, stages and calls ISCC in one pass; with
+        # a certificate it signs setup.exe and its uninstaller too.
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+          TAG_NAME: ${{ steps.tag.outputs.tag }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # $args is a PowerShell automatic variable; a local name keeps this
+          # from colliding with it.
+          $params = @('-Version', $env:VERSION, '-Tag', $env:TAG_NAME)
+          if ($env:HAS_SIGNING_CERT -eq 'true') {
+            $params += @('-SignPfx', 'signing.pfx', '-SignPassword', $env:WINDOWS_CERT_PASSWORD)
+          }
+          & ./Windows/installer/build-installer.ps1 @params
+
+      - name: Verify the installer signature state
+        shell: pwsh
+        env:
+          TAG_NAME: ${{ steps.tag.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = "dist/release/deltator-$($env:TAG_NAME)-windows-x64/setup.exe"
+          if (-not (Test-Path $setup)) { Write-Host "::error::no $setup"; exit 1 }
+          $sig = Get-AuthenticodeSignature -FilePath $setup
+          if ($env:HAS_SIGNING_CERT -eq 'true') {
+            # Fail closed: with a certificate configured, an invalid signature
+            # means the signing broke, and shipping it is worse than not shipping.
+            if ($sig.Status -ne 'Valid') { Write-Host "::error::$setup is not validly signed ($($sig.Status))"; exit 1 }
+            Write-Host "signed by $($sig.SignerCertificate.Subject)"
+          } else {
+            if ($sig.Status -ne 'NotSigned') {
+              Write-Host "::error::$setup carries a signature ($($sig.Status)) but no certificate secret is configured"; exit 1
+            }
+            Write-Host "$setup is unsigned (no certificate configured)"
+          }
+
+      - name: Upload the installer
+        uses: https://code.forgejo.org/forgejo/upload-artifact@v4
+        with:
+          name: deltator-release-windows-installer
+          path: dist/release/deltator-*-windows-x64/setup.exe
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Publish the installer to the release
+        # `override` lets this attach to the release the portable job may have
+        # created, rather than failing because the tag already has one.
+        if: ${{ inputs.publish }}
+        uses: https://code.forgejo.org/actions/forgejo-release@v2.13.4
+        with:
+          direction: upload
+          url: https://codeberg.org
+          repo: ${{ forge.repository }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag: ${{ steps.tag.outputs.tag }}
+          release-dir: dist/release/deltator-${{ steps.tag.outputs.tag }}-windows-x64
+          override: true

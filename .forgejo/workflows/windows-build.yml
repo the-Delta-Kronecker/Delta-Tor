@@ -1,51 +1,61 @@
 name: Build Windows
 
 # Manual only, by design: nothing in this repository runs on push any more.
+# Start it from Actions -> Build Windows -> "Run workflow".
 #
-# Codeberg hosts no Windows runner (it deliberately runs no proprietary OS),
-# so this job needs a self-hosted Windows runner registered with the labels
-# `self-hosted` and `windows`. Until one is attached, this workflow will sit in
-# the queue with no runner to pick it up rather than fail -- which is the honest
-# signal that the machine is missing.
+# Built on Codeberg's LINUX runners, the same ones the Android build uses.
+# Codeberg hosts no Windows machine, and .NET cross-compiles the win-x64 app
+# from Linux (EnableWindowsTargeting in the csprojs). This produces the portable
+# app folder and its zip; `setup.exe` is compiled by Inno Setup, which has no
+# Linux build, so the installer is the one piece that still needs Windows -- see
+# windows-release.yml, which builds it there.
 #
-# Everything inside the job is unchanged from the GitHub version because it is
-# plain PowerShell and .NET: the runner, not the provider, is what makes it
-# Windows.
+# The act image ships no pwsh, so this pins the `pwsh-*` variant, which is the
+# same image plus PowerShell.
 
 on:
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: [self-hosted, windows]
+    # Largest hosted runner: 4 CPU, 8 GB, 10 min. The .NET build itself is
+    # quick; the time goes on restoring the targeting packs and the Tor bundle.
+    runs-on: codeberg-medium
+    timeout-minutes: 10
+    container:
+      image: ghcr.io/catthehacker/ubuntu:pwsh-latest
 
     steps:
       - name: Checkout
         uses: https://code.forgejo.org/actions/checkout@v4
 
-      - name: Set up .NET SDK 8
-        # The act-style setup actions are Linux-oriented and Codeberg's mirror
-        # has no setup-dotnet, so the runner's own installed SDK is used and
-        # checked here. A Windows runner image ships .NET 8 by default.
+      - name: Install the .NET SDK 8
+        # The image does not guarantee a .NET SDK, so install it the supported
+        # way rather than hoping. dotnet-install.sh is the vendor script and
+        # needs no distro packaging.
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          dotnet --list-sdks | Write-Host
-          $major = (dotnet --version).Split('.')[0]
-          if ($major -ne '8') {
-            Write-Host "::error::the runner's dotnet major is $major, the build targets 8"
-            exit 1
+          if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+            $tmp = Join-Path $env:RUNNER_TEMP 'dotnet-install.sh'
+            Invoke-WebRequest -UseBasicParsing -Uri https://dot.net/v1/dotnet-install.sh -OutFile $tmp
+            bash $tmp --channel 8.0 --install-dir $env:HOME/.dotnet
+            "$env:HOME/.dotnet" | Out-File -FilePath $env:GITHUB_PATH -Append
           }
+          $env:PATH = "$env:HOME/.dotnet:$env:PATH"
+          $major = (& dotnet --version).Split('.')[0]
+          if ($major -ne '8') { Write-Host "::error::dotnet major is $major, the build targets 8"; exit 1 }
+          & dotnet --version
 
       # Tor Expert Bundle (tor/lyrebird/geoip) plus Se7enTun (the WinTUN +
       # tun2socks engine) plus the fork's default torrc (torrc-windows from the
-      # branch). The binaries are pinned and SHA-256 verified by the script; it
-      # must run before dotnet publish, which copies them into the app output.
+      # branch). Pinned and SHA-256 verified by the script; it must run before
+      # dotnet publish, which copies them into the app output.
       #
       # GITHUB_TOKEN is blanked on purpose: Forgejo injects a token into every
       # step, and that token belongs to Codeberg -- sending it to api.github.com
       # would leak a credential to the wrong host for nothing.
-      - name: Fetch pinned binaries (Tor Expert Bundle 16.0.1 + Se7enTun + default torrc)
+      - name: Fetch pinned binaries (Tor Expert Bundle 16.0.3 + Se7enTun + default torrc)
         shell: pwsh
         env:
           GITHUB_TOKEN: ''
@@ -53,9 +63,11 @@ jobs:
 
       - name: Publish (self-contained, so no .NET install is needed)
         shell: pwsh
-        run: >
-          dotnet publish Windows/src/DeltaTor.App/DeltaTor.App.csproj
-          -c Release -r win-x64 --self-contained true --nologo
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & dotnet publish Windows/src/DeltaTor.App/DeltaTor.App.csproj `
+            -c Release -r win-x64 --self-contained true --nologo
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
 
       # The app is published self-contained: the .NET runtime must sit next to
       # DeltaTor.exe, because a user installs nothing. Se7enTun resolves its
@@ -91,47 +103,34 @@ jobs:
             exit 1
           }
 
-      - name: Package the installer, the portable app and the symbols
-        # The portable staging, the setup.exe build and the layout gates all live
-        # in build-installer.ps1, which the release workflow calls too: one
-        # definition of the shipped layout.
+      - name: Package the portable app
+        # -NoInstaller: setup.exe needs Inno Setup, which is Windows-only. This
+        # job produces the portable folder and its zip; the installer comes from
+        # windows-release.yml on a Windows machine.
+        shell: pwsh
+        run: ./Windows/installer/build-installer.ps1 -SkipPublish -NoInstaller
+
+      - name: Collect the managed symbols
+        # A stack trace from a crash is unreadable without the PDBs.
+        # (Se7enTun ships its own pdb in its release zip.)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          # Inno Setup must be installed on the self-hosted runner. Fail loudly
-          # rather than shipping a build with no installer if it is missing.
-          $iscc = @(
-            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
-            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
-          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $iscc) {
-            Write-Host "::error::Inno Setup 6 (ISCC.exe) not found on the runner; install it (winget install JRSoftware.InnoSetup)"
-            exit 1
-          }
-          ./Windows/installer/build-installer.ps1 -SkipPublish
-
-          # Managed PDBs: a stack trace from a crash is unreadable without them.
-          # (Se7enTun ships its own pdb in its release zip.)
           $sym = "dist/stage/deltator-native-symbols"
           New-Item -ItemType Directory -Force -Path $sym | Out-Null
           Get-ChildItem -Recurse "Windows/src" -Filter *.pdb -ErrorAction SilentlyContinue |
             ForEach-Object { Copy-Item $_.FullName $sym }
 
-      - name: Upload the installer and portable app
-        # Forgejo's patched upload-artifact: actions/upload-artifact@v4 does not
-        # work on Forgejo (it needs the GHES-era artifact API).
+      - name: Upload the portable app
         uses: https://code.forgejo.org/forgejo/upload-artifact@v4
         with:
           name: deltator-debug-windows
-          # The release folder only, not the zip of it: setup.exe with its
-          # deltator/ payload beside it, ready to run. upload-artifact wraps
-          # everything in its own zip, so including the .zip too would ship the
-          # same ~90 MB twice.
-          path: dist/release/deltator-*-windows-x64
+          # The release folder (setup.exe absent, payload and zip present).
+          path: dist/release
           if-no-files-found: error
           retention-days: 2
 
-      - name: Upload the native debug symbols
+      - name: Upload the managed symbols
         uses: https://code.forgejo.org/forgejo/upload-artifact@v4
         with:
           name: deltator-native-symbols

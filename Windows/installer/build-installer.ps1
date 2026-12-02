@@ -61,6 +61,7 @@ param(
     [string]$PublishDir = "",
     [switch]$SkipPublish,
     [switch]$SkipFetch,
+    [switch]$NoInstaller,
     [string]$SignToolCommand = "",
     [string]$SignPfx = "",
     [string]$SignPassword = "",
@@ -68,6 +69,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# $IsWindows is a PowerShell 7 automatic variable; Windows PowerShell 5.1 has no
+# such variable, where reading it raises nothing but yields $null -- so the OS is
+# decided from $env:OS, which both versions set. 5.1 is Windows by definition.
+$IsWindowsOS = ($env:OS -eq 'Windows_NT') -or ($PSVersionTable.PSEdition -eq 'Desktop')
 # Not in the param block: Windows PowerShell 5.1 evaluates $PSScriptRoot there as
 # empty, which is exactly the bug that breaks Windows/fetch-binaries.ps1 locally.
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -111,6 +116,11 @@ if (-not $SkipFetch) {
     }
 }
 
+# Inno Setup is a Windows program; there is no Linux build of it, so setup.exe
+# can only be produced on Windows. Everything else in this script -- publish,
+# the payload layout, the layout gates, the portable zip -- is platform-neutral
+# and runs on the Linux runners too, which is how the portable build ships from
+# Codeberg. Absent ISCC on Linux is not an error: the caller sets -NoInstaller.
 $iscc = @(
     "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
     "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
@@ -118,9 +128,15 @@ $iscc = @(
     "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) {
-    throw "ISCC.exe not found. Install Inno Setup 6 (winget install JRSoftware.InnoSetup)."
+    if ($NoInstaller) {
+        Write-Host "==> no ISCC, and -NoInstaller was given: skipping setup.exe (portable zip only)"
+    } elseif (-not $IsWindowsOS) {
+        throw "ISCC.exe does not exist on Linux. Pass -NoInstaller to build the portable zip only, or run this on Windows to get setup.exe."
+    } else {
+        throw "ISCC.exe not found. Install Inno Setup 6 (winget install JRSoftware.InnoSetup), or pass -NoInstaller."
+    }
 }
-Write-Host "==> ISCC: $iscc"
+if ($iscc) { Write-Host "==> ISCC: $iscc" }
 
 # --- 1. publish --------------------------------------------------------------
 if ($SkipPublish) {
@@ -196,22 +212,24 @@ if ($stray.Count -gt 0) {
 }
 
 # --- 3. the installer --------------------------------------------------------
-Write-Host "==> compiling setup.exe"
-# /O puts setup.exe in the release folder beside the payload. Without it ISCC
-# writes to Windows/installer/Output/, which is not where the layout needs it and
-# is not a path anything downstream looks at.
-$isccArgs = @("/DAppVersion=$Version", "/O$root")
-if ($SignToolCommand) {
-    # /D drives the [Setup] SignTool directive; /S defines the tool it names.
-    $isccArgs += "/DSignWith=signtool"
-    $isccArgs += "/Ssigntool=$SignToolCommand"
-}
-$isccArgs += (Join-Path $PSScriptRoot 'DeltaTor.iss')
-& $iscc @isccArgs
-if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+if ($iscc) {
+    Write-Host "==> compiling setup.exe"
+    # /O puts setup.exe in the release folder beside the payload. Without it ISCC
+    # writes to Windows/installer/Output/, which is not where the layout needs it
+    # and is not a path anything downstream looks at.
+    $isccArgs = @("/DAppVersion=$Version", "/O$root")
+    if ($SignToolCommand) {
+        # /D drives the [Setup] SignTool directive; /S defines the tool it names.
+        $isccArgs += "/DSignWith=signtool"
+        $isccArgs += "/Ssigntool=$SignToolCommand"
+    }
+    $isccArgs += (Join-Path $PSScriptRoot 'DeltaTor.iss')
+    & $iscc @isccArgs
+    if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
 
-$setup = Join-Path $root 'setup.exe'
-if (-not (Test-Path $setup)) { throw "ISCC reported success but produced no $setup" }
+    $setup = Join-Path $root 'setup.exe'
+    if (-not (Test-Path $setup)) { throw "ISCC reported success but produced no $setup" }
+}
 
 # --- 4. the zip a user downloads --------------------------------------------
 # Contains the folder above, so extracting cannot scatter the app over whatever
@@ -233,6 +251,10 @@ Get-ChildItem $release | ForEach-Object {
 $payloadMb = [math]::Round(((Get-ChildItem $stage -Recurse -File |
     Measure-Object Length -Sum).Sum) / 1MB, 1)
 Write-Host ""
-Write-Host ("setup.exe: {0:N2} MB  (payload next to it: {1} MB)" -f
-    ((Get-Item $setup).Length / 1MB), $payloadMb)
-Write-Host ("zip:       {0:N1} MB" -f ((Get-Item $zip).Length / 1MB))
+Write-Host ("zip:       {0:N1} MB (payload: {1} MB)" -f
+    ((Get-Item $zip).Length / 1MB), $payloadMb)
+if ($setup) {
+    Write-Host ("setup.exe: {0:N2} MB" -f ((Get-Item $setup).Length / 1MB))
+} else {
+    Write-Host "setup.exe: not built (-NoInstaller); the portable zip is complete"
+}

@@ -437,25 +437,28 @@ Forgejo Actions. **Nothing runs on push** — every workflow is manual
 | Workflow | Does |
 |---|---|
 | `android-build.yml` | debug APK + native symbols as run artifacts |
-| `windows-build.yml` | Windows installer + portable app + symbols as run artifacts |
+| `windows-build.yml` | Windows portable app + zip + symbols as run artifacts (Linux runner, cross-compiled) |
 | `release.yml` | build a tag's signed APKs, verify the signer against the pinned certificate, optionally publish a Codeberg release |
-| `windows-release.yml` | build a tag's signed Windows installer (Authenticode + signer pin), optionally publish a Codeberg release |
+| `windows-release.yml` | build a tag's portable Windows app on Linux; optional `setup.exe` job on a Windows runner; optionally publish a Codeberg release |
 
 Two things differ from a GitHub runner, and both are in the workflows' comments:
 
-- **No Windows runner on Codeberg.** Codeberg deliberately hosts no proprietary-OS runner, so
-  `windows-build.yml` and `windows-release.yml` need a **self-hosted Windows runner** registered
-  with the `self-hosted,windows` labels (with the .NET 8 SDK and Inno Setup 6 installed). Until
-  one is attached they wait in the queue rather than fail.
-- **Hosted Linux runners are small and install their own toolchain.** The `codeberg-*` runners
-  are amd64 only, capped at 10 minutes / 8 GB, and ship no Android SDK, so `android-build.yml`
-  and `release.yml` install the command-line tools, platform, build-tools and NDK themselves.
-  A Gradle + NDK build is close to the 10-minute ceiling; a self-hosted runner avoids it.
+- **Codeberg hosts only Linux runners** (`codeberg-tiny/small/medium`, amd64, capped at
+  10 minutes / 8 GB, and no Android SDK in the image). The Android workflows therefore install
+  the command-line tools, platform, build-tools and NDK themselves, and a Gradle + NDK build
+  sits close to the 10-minute ceiling.
+- **Windows builds on Linux too**, via `EnableWindowsTargeting`: .NET cross-compiles the
+  `win-x64` app from Linux, and the workflows run on the `pwsh-*` image (the act image plus
+  PowerShell, which the act image itself does not carry). That produces the portable app and
+  its zip. The only piece that genuinely needs Windows is `setup.exe`, because **Inno Setup has
+  no Linux build** — so it is an optional second job behind `with_installer`, needing a
+  self-hosted Windows runner (`self-hosted,windows`, with the .NET 8 SDK and Inno Setup 6).
+  Without it a release still ships the portable build, which is the whole app.
 
 The **tag is a prerequisite, not a side effect**: create it yourself, then dispatch the release
-workflow with its name in the `tag` input. No workflow creates or moves a tag. Publish actions
-(Creating a Codeberg release) are gated behind a `publish` input that defaults to off, so a run
-can build and verify without anything becoming public.
+workflow with its name in the `tag` input. No workflow creates or moves a tag. Publishing is
+gated behind a `publish` input that defaults to off, so a run can build and verify without
+anything becoming public.
 
 ### Privacy
 

@@ -77,6 +77,14 @@ $ExpectedSha256 = 'b70cabe2b93b5b1fd144466e42afaabe7a1a470228912657b3b5776e9cb7a
 
 function Write-Step([string]$Message) { Write-Host "[fetch] $Message" }
 
+# curl is `curl.exe` on Windows (Windows PowerShell 5.1 aliases bare `curl` to
+# Invoke-WebRequest, which does not take these flags) and `curl` on Linux, where
+# this script also runs: Codeberg's runners are Linux, and the Windows build is
+# cross-compiled there. One name either way, so the four call sites stay plain.
+# $IsWindows does not exist in Windows PowerShell 5.1 (it reads as $null), and
+# 5.1 only ever runs on Windows, so the edition decides it as well.
+$CurlExe = if (($env:OS -eq 'Windows_NT') -or ($PSVersionTable.PSEdition -eq 'Desktop')) { 'curl.exe' } else { 'curl' }
+
 function Test-Extraction([string]$Root) {
     if ([string]::IsNullOrWhiteSpace($Root)) { return $false }
     # Layout inside the official archive:
@@ -158,7 +166,7 @@ else {
     if (-not $se7enArchivePath) {
         $se7enArchivePath = Join-Path $CacheRoot $Se7enArchive
         Write-Step "Downloading $Se7enUrl"
-        curl.exe -fsSL --retry 3 --retry-delay 2 -o $se7enArchivePath $Se7enUrl
+        & $CurlExe -fsSL --retry 3 --retry-delay 2 -o $se7enArchivePath $Se7enUrl
         if ($LASTEXITCODE -ne 0) { throw "Download failed (curl exit $LASTEXITCODE): $Se7enUrl" }
     }
     $se7enActual = (Get-FileHash -Algorithm SHA256 -Path $se7enArchivePath).Hash.ToLowerInvariant()
@@ -183,7 +191,7 @@ New-Item -ItemType Directory -Force -Path $torrcDir | Out-Null
 $torrcTmp = "$TorrcDest.tmp"
 $torrcOk  = $false
 try {
-    curl.exe -fsSL --retry 3 --retry-delay 2 -o $torrcTmp $TorrcUrl
+    & $CurlExe -fsSL --retry 3 --retry-delay 2 -o $torrcTmp $TorrcUrl
     if ($LASTEXITCODE -eq 0 -and (Test-Path $torrcTmp) -and ((Get-Item $torrcTmp).Length -gt 0)) {
         Move-Item -Force $torrcTmp $TorrcDest
         $torrcOk = $true
@@ -247,7 +255,7 @@ else {
             $archivePath = Join-Path $CacheRoot $Archive
             Write-Step "Downloading $Url"
             Write-Step "Destination: $archivePath"
-            curl.exe -fsSL --retry 3 --retry-delay 2 -o $archivePath $Url
+            & $CurlExe -fsSL --retry 3 --retry-delay 2 -o $archivePath $Url
             if ($LASTEXITCODE -ne 0) { throw "Download failed (curl exit $LASTEXITCODE): $Url" }
         }
 
@@ -324,7 +332,7 @@ else {
     }
     if ($needDownload) {
         Write-Step "Downloading $ForkDownload"
-        curl.exe -fsSL --retry 3 --retry-delay 2 -o $forkPath $ForkDownload
+        & $CurlExe -fsSL --retry 3 --retry-delay 2 -o $forkPath $ForkDownload
         if ($LASTEXITCODE -ne 0) { throw "Download failed (curl exit $LASTEXITCODE): $ForkDownload" }
         $forkActual = (Get-FileHash -Algorithm SHA256 -Path $forkPath).Hash.ToLowerInvariant()
         if ($forkActual -ne $forkDigest) {
