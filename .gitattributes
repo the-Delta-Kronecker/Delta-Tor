@@ -1,3 +1,9 @@
 # Keep shell scripts on LF endings. Windows checkouts default to autocrlf, and a
 # CRLF shell script fails at the first line under bash ("\r: command not found").
 *.sh text eol=lf
+
+# Workflow files are read by Forgejo from the repository, and the `run:` blocks
+# inside them are bash/pwsh. LF keeps a CRLF checkout from feeding "\r" into
+# those scripts on the Linux runners.
+*.yml text eol=lf
+*.yaml text eol=lf

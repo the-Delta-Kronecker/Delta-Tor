@@ -1,46 +1,68 @@
 name: Build Windows
 
+# Manual only, by design: nothing in this repository runs on push any more.
+#
+# Codeberg hosts no Windows runner (it deliberately runs no proprietary OS),
+# so this job needs a self-hosted Windows runner registered with the labels
+# `self-hosted` and `windows`. Until one is attached, this workflow will sit in
+# the queue with no runner to pick it up rather than fail -- which is the honest
+# signal that the machine is missing.
+#
+# Everything inside the job is unchanged from the GitHub version because it is
+# plain PowerShell and .NET: the runner, not the provider, is what makes it
+# Windows.
+
 on:
-  push:
-    branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: [self-hosted, windows]
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: https://code.forgejo.org/actions/checkout@v4
 
       - name: Set up .NET SDK 8
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 8.0.x
+        # The act-style setup actions are Linux-oriented and Codeberg's mirror
+        # has no setup-dotnet, so the runner's own installed SDK is used and
+        # checked here. A Windows runner image ships .NET 8 by default.
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet --list-sdks | Write-Host
+          $major = (dotnet --version).Split('.')[0]
+          if ($major -ne '8') {
+            Write-Host "::error::the runner's dotnet major is $major, the build targets 8"
+            exit 1
+          }
 
       # Tor Expert Bundle (tor/lyrebird/geoip) plus Se7enTun (the WinTUN +
       # tun2socks engine) plus the fork's default torrc (torrc-windows from the
       # branch). The binaries are pinned and SHA-256 verified by the script; it
       # must run before dotnet publish, which copies them into the app output.
+      #
+      # GITHUB_TOKEN is blanked on purpose: Forgejo injects a token into every
+      # step, and that token belongs to Codeberg -- sending it to api.github.com
+      # would leak a credential to the wrong host for nothing.
       - name: Fetch pinned binaries (Tor Expert Bundle 16.0.1 + Se7enTun + default torrc)
-        run: ./Windows/fetch-binaries.ps1 -CI
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ''
+        run: ./Windows/fetch-binaries.ps1 -CI
 
       - name: Publish (self-contained, so no .NET install is needed)
+        shell: pwsh
         run: >
           dotnet publish Windows/src/DeltaTor.App/DeltaTor.App.csproj
           -c Release -r win-x64 --self-contained true --nologo
 
       # The app is published self-contained: the .NET runtime must sit next to
       # DeltaTor.exe, because a user installs nothing. Se7enTun resolves its
-      # data plane from <base dir>\Resources\tun2socks\ (at runtime the base dir
-      # is the packaged data/ folder), never from its own folder, and
-      # TorrcSettings reads the fetched default torrc from <base dir>\torrc-default.
-      # A missing copy of any of these only surfaces at runtime on a user's
-      # machine, so gate them here (the packaging step re-checks them in place).
+      # data plane from <base dir>\Resources\tun2socks\ and TorrcSettings reads
+      # the fetched default torrc from <base dir>\torrc-default. A missing copy
+      # of any of these only surfaces at runtime on a user's machine, so gate
+      # them here (the packaging step re-checks them in place).
       - name: Verify the self-contained output and the fetched data plane
         shell: pwsh
         run: |
@@ -69,21 +91,21 @@ jobs:
             exit 1
           }
 
-      - name: Package the installer, the portable app and the sources
+      - name: Package the installer, the portable app and the symbols
         # The portable staging, the setup.exe build and the layout gates all live
         # in build-installer.ps1, which the release workflow calls too: one
-        # definition of the shipped layout, exercised on every push.
+        # definition of the shipped layout.
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          # Inno Setup is preinstalled on the windows runners; fail loudly rather
-          # than shipping a build with no installer if that ever changes.
+          # Inno Setup must be installed on the self-hosted runner. Fail loudly
+          # rather than shipping a build with no installer if it is missing.
           $iscc = @(
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
             "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
           ) | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $iscc) {
-            Write-Host "::error::Inno Setup 6 (ISCC.exe) not found on the runner"
+            Write-Host "::error::Inno Setup 6 (ISCC.exe) not found on the runner; install it (winget install JRSoftware.InnoSetup)"
             exit 1
           }
           ./Windows/installer/build-installer.ps1 -SkipPublish
@@ -95,13 +117,10 @@ jobs:
           Get-ChildItem -Recurse "Windows/src" -Filter *.pdb -ErrorAction SilentlyContinue |
             ForEach-Object { Copy-Item $_.FullName $sym }
 
-      # No sources artifact: it was a `git archive` of the built commit, which is
-      # the repo itself and recoverable from the SHA in the run's name. At ~33 MB
-      # per push it was the second-largest thing the account stored, for a copy of
-      # data GitHub already keeps. The account's Actions storage is 0.5 GB, so
-      # every per-push megabyte is a real budget.
       - name: Upload the installer and portable app
-        uses: actions/upload-artifact@v4
+        # Forgejo's patched upload-artifact: actions/upload-artifact@v4 does not
+        # work on Forgejo (it needs the GHES-era artifact API).
+        uses: https://code.forgejo.org/forgejo/upload-artifact@v4
         with:
           name: deltator-debug-windows
           # The release folder only, not the zip of it: setup.exe with its
@@ -110,13 +129,10 @@ jobs:
           # same ~90 MB twice.
           path: dist/release/deltator-*-windows-x64
           if-no-files-found: error
-          # Short by design: a debug build is for the run that made it, and old
-          # ones expiring on their own is what keeps the storage allowance from
-          # filling up again.
           retention-days: 2
 
       - name: Upload the native debug symbols
-        uses: actions/upload-artifact@v4
+        uses: https://code.forgejo.org/forgejo/upload-artifact@v4
         with:
           name: deltator-native-symbols
           path: dist/stage/deltator-native-symbols

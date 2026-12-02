@@ -430,15 +430,32 @@ the EU and the UK.
 
 ### CI
 
-| Workflow | Trigger | Does |
-|---|---|---|
-| `android-build.yml` | push to `main`, manual | debug APK, sources and native symbols as artifacts |
-| `windows-build.yml` | push to `main`, PRs, manual | Windows installer + portable app, sources and native symbols as artifacts |
-| `release.yml` | tag `v*`, manual with a tag input | signed APKs, signature verification, GitHub release |
-| `windows-release.yml` | tag `v*`, manual with a tag input | signed Windows installer folder + portable zip (Authenticode + signer pin), GitHub release |
+The workflows live in `.forgejo/workflows/` and run on [Codeberg](https://codeberg.org)'s
+Forgejo Actions. **Nothing runs on push** — every workflow is manual
+(*Actions → the workflow → Run workflow*), so a build is always something a person asked for.
 
-All workflows install their own SDK/build tools and pinned toolchain, so no runner setup is
-needed. One `v*` tag publishes both platforms' assets to the same GitHub release.
+| Workflow | Does |
+|---|---|
+| `android-build.yml` | debug APK + native symbols as run artifacts |
+| `windows-build.yml` | Windows installer + portable app + symbols as run artifacts |
+| `release.yml` | build a tag's signed APKs, verify the signer against the pinned certificate, optionally publish a Codeberg release |
+| `windows-release.yml` | build a tag's signed Windows installer (Authenticode + signer pin), optionally publish a Codeberg release |
+
+Two things differ from a GitHub runner, and both are in the workflows' comments:
+
+- **No Windows runner on Codeberg.** Codeberg deliberately hosts no proprietary-OS runner, so
+  `windows-build.yml` and `windows-release.yml` need a **self-hosted Windows runner** registered
+  with the `self-hosted,windows` labels (with the .NET 8 SDK and Inno Setup 6 installed). Until
+  one is attached they wait in the queue rather than fail.
+- **Hosted Linux runners are small and install their own toolchain.** The `codeberg-*` runners
+  are amd64 only, capped at 10 minutes / 8 GB, and ship no Android SDK, so `android-build.yml`
+  and `release.yml` install the command-line tools, platform, build-tools and NDK themselves.
+  A Gradle + NDK build is close to the 10-minute ceiling; a self-hosted runner avoids it.
+
+The **tag is a prerequisite, not a side effect**: create it yourself, then dispatch the release
+workflow with its name in the `tag` input. No workflow creates or moves a tag. Publish actions
+(Creating a Codeberg release) are gated behind a `publish` input that defaults to off, so a run
+can build and verify without anything becoming public.
 
 ### Privacy
 
