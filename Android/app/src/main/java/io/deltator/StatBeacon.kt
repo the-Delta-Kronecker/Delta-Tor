@@ -7,8 +7,59 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * The gate every well-known HTTPS request (statistic counters and the
+ * update check) must pass before it may touch the network: DeltaTor is a
+ * Tor client, so none of its own requests may leak onto the plain network.
+ * A request waits until Tor reports connected and then goes out only
+ * through the local SOCKS5 listener (`127.0.0.1:[Config.proxyPort]`). There
+ * is deliberately no direct fallback: when Tor never comes up the request
+ * simply does not happen (the install counter retries on the next launch,
+ * the update check on the next connect), so this app never has a direct
+ * fingerprint on the wire.
+ */
+internal object TorGate {
+
+    /** How long a deferred request may wait for Tor to come up. */
+    private const val WAIT_TIMEOUT_MS = 5 * 60_000L
+    private const val POLL_INTERVAL_MS = 500L
+
+    /**
+     * True when Tor is up and usable: the tunnel reported connected (or a
+     * proxy endpoint / proxy chain is live) and it is not mid-teardown or
+     * mid-reconnect, where the local SOCKS listener may not answer.
+     */
+    fun isConnected(): Boolean {
+        val s = AppState.state.value
+        if (s.stopping || s.reconnecting) return false
+        return s.connected ||
+            s.socksEndpoint.isNotEmpty() ||
+            AppState.chainState.value.status == AppState.ChainStatus.CONNECTED
+    }
+
+    /**
+     * Polls until Tor is connected or [WAIT_TIMEOUT_MS] passes. The connect
+     * counter is launched at the moment the user taps connect, i.e. *before*
+     * Tor is up, so it has to wait for the connection instead of failing it.
+     */
+    suspend fun awaitConnected(): Boolean {
+        val deadline = System.currentTimeMillis() + WAIT_TIMEOUT_MS
+        while (!isConnected()) {
+            if (System.currentTimeMillis() >= deadline) return false
+            delay(POLL_INTERVAL_MS)
+        }
+        return true
+    }
+
+    /** SOCKS5 proxy pointing at Tor's local listener; the only route out. */
+    fun localProxy(): Proxy =
+        Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", Config.proxyPort))
+}
 
 /**
  * One GET for one statistic, retried only when the previous attempt really
@@ -54,6 +105,13 @@ internal object StatBeacon {
             mutex.withLock {
                 for (attempt in 1..MAX_ATTEMPTS) {
                     if (attempt > 1) delay(backoffMs(attempt))
+                    // Fail closed: no Tor, no request -- never a direct one.
+                    // The first attempt of a connect counter runs before the
+                    // tunnel is up, so this waits for it (bounded, see TorGate).
+                    if (!TorGate.awaitConnected()) {
+                        Log.w(TAG, "$name skipped: Tor not connected")
+                        return@withLock false
+                    }
                     if (tryOnce(name, url, userAgent)) return@withLock true
                 }
                 Log.w(TAG, "$name still not counted after $MAX_ATTEMPTS attempts")
@@ -71,7 +129,7 @@ internal object StatBeacon {
     private fun tryOnce(name: String, url: String, userAgent: String): Boolean {
         var conn: HttpURLConnection? = null
         return try {
-            val c = (URL(url).openConnection() as HttpURLConnection).apply {
+            val c = (URL(url).openConnection(TorGate.localProxy()) as HttpURLConnection).apply {
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"

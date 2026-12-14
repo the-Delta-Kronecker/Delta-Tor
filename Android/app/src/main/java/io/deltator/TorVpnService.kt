@@ -874,6 +874,8 @@ class TorVpnService : VpnService() {
                     socksEndpoint = endpoint
                 )
             }
+            // Tor is up: the deferred update check may now run, through Tor only.
+            serviceScope.launch { ReleaseChecker.check() }
             startForeground(
                 NOTIFICATION_ID,
                 withStateActions(
@@ -933,6 +935,8 @@ class TorVpnService : VpnService() {
                 socksEndpoint = ""
             )
         }
+        // Tor is up: the deferred update check may now run, through Tor only.
+        serviceScope.launch { ReleaseChecker.check() }
         startForeground(
             NOTIFICATION_ID,
             withStateActions(

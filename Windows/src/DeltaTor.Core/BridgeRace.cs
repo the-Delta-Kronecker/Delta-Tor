@@ -679,6 +679,8 @@ public static class BridgeRace
                 ExitConfirmed = false,
                 SocksEndpoint = endpoint
             });
+            // Tor is up: the deferred update check may now run, through Tor only.
+            _ = Task.Run(ReleaseChecker.Check);
             if (sysProxy && !Config.ProxyOnlyMode)
             {
                 ActiveHttpProxyPort = w.HttpProxyPort;
@@ -740,6 +742,8 @@ public static class BridgeRace
             ExitConfirmed = false,
             SocksEndpoint = ""
         });
+        // Tor is up: the deferred update check may now run, through Tor only.
+        _ = Task.Run(ReleaseChecker.Check);
         Notify("DeltaTor", $"Connected via {w.Name} \u00b7 Tor Network", progress: false, progressValue: 0);
         _quietProbes = 0;
         _bytesAtLastProbe = 0;

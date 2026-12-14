@@ -1,7 +1,73 @@
+using System.Net;
 using System.Net.Http;
 using DeltaTor.Core.Util;
 
 namespace DeltaTor.Core;
+
+/// <summary>
+/// The gate every well-known HTTPS request (statistic counters and the
+/// update check) must pass before it may touch the network: DeltaTor is a
+/// Tor client, so none of its own requests may leak onto the plain network.
+/// A request waits until Tor reports connected and then goes out only
+/// through the local SOCKS5 listener (<c>127.0.0.1:<see cref="Config.ProxyPort"/></c>).
+/// There is deliberately no direct fallback: when Tor never comes up the
+/// request simply does not happen (the install counter retries on the next
+/// launch, the update check on the next connect), so this app never has a
+/// direct fingerprint on the wire.
+/// </summary>
+internal static class TorGate
+{
+    /// <summary>How long a deferred request may wait for Tor to come up.</summary>
+    private static readonly TimeSpan WaitTimeout = TimeSpan.FromMinutes(5);
+
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    /// True when Tor is up and usable: the tunnel reported connected (or a
+    /// proxy endpoint / proxy chain is live) and it is not mid-teardown or
+    /// mid-reconnect, where the local SOCKS listener may not answer.
+    /// </summary>
+    public static bool IsConnected
+    {
+        get
+        {
+            var s = AppState.State;
+            if (s.Stopping || s.Reconnecting) return false;
+            return s.Connected
+                || s.SocksEndpoint.Length > 0
+                || ChainStatus.Connected == AppState.Chain.Status;
+        }
+    }
+
+    /// <summary>
+    /// Polls until Tor is connected or <see cref="WaitTimeout"/> passes.
+    /// Callers run this on a background thread: the connect counter is
+    /// launched at the moment the user taps connect, i.e. *before* Tor is
+    /// up, so it has to wait for the connection instead of failing it.
+    /// </summary>
+    public static bool WaitUntilConnected()
+    {
+        var deadline = DateTime.UtcNow + WaitTimeout;
+        while (!IsConnected)
+        {
+            if (DateTime.UtcNow >= deadline) return false;
+            Thread.Sleep(PollInterval);
+        }
+        return true;
+    }
+
+    /// <summary>An HTTP client whose only route out is the local Tor SOCKS5 listener.</summary>
+    public static HttpClient CreateTorClient(TimeSpan timeout)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            Proxy = new WebProxy($"socks5://127.0.0.1:{Config.ProxyPort}"),
+            UseProxy = true,
+            ConnectTimeout = timeout,
+        };
+        return new HttpClient(handler) { Timeout = timeout };
+    }
+}
 
 /// <summary>
 /// One GET for one statistic, retried only when the previous attempt really
@@ -31,8 +97,6 @@ internal static class StatBeacon
 
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
 
-    private static readonly HttpClient Http = new() { Timeout = RequestTimeout };
-
     private static readonly object GateLock = new();
     private static readonly Dictionary<string, SemaphoreSlim> Gates = new(StringComparer.Ordinal);
 
@@ -49,6 +113,14 @@ internal static class StatBeacon
             for (var attempt = 1; attempt <= MaxAttempts; attempt++)
             {
                 if (attempt > 1) Thread.Sleep(BackoffMs(attempt));
+                // Fail closed: no Tor, no request -- never a direct one. The
+                // first attempt of a connect counter runs before the tunnel
+                // is up, so this waits for it (bounded, see TorGate).
+                if (!TorGate.WaitUntilConnected())
+                {
+                    AppLog.W(TAG, $"{name} skipped: Tor not connected");
+                    return false;
+                }
                 if (TryOnce(name, url, userAgent)) return true;
             }
             AppLog.W(TAG, $"{name} still not counted after {MaxAttempts} attempts");
@@ -90,7 +162,8 @@ internal static class StatBeacon
             request.Headers.TryAddWithoutValidation("User-Agent", userAgent);
             request.Headers.TryAddWithoutValidation("Accept", "application/octet-stream");
 
-            using var resp = Http.Send(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            using var http = TorGate.CreateTorClient(RequestTimeout);
+            using var resp = http.Send(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
             var code = (int)resp.StatusCode;
             // Read the response out and drop it. The read is what guarantees the
             // transfer finished, and no byte of it ever reaches a file.

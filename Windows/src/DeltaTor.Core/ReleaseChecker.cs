@@ -42,9 +42,18 @@ public static class ReleaseChecker
 
     public static bool Check()
     {
+        // Only ever after Tor is up, and only through Tor (see TorGate):
+        // the update check must not be the one direct request this app makes.
+        if (!TorGate.WaitUntilConnected())
+        {
+            AppLog.W(TAG, "Update check skipped: Tor not connected");
+            AppState.UpdateRelease(r => r with { Checking = false });
+            return false;
+        }
         try
         {
-            using var resp = Http.GetAsync(ApiLatest).GetAwaiter().GetResult();
+            using var http = CreateClient();
+            using var resp = http.GetAsync(ApiLatest).GetAwaiter().GetResult();
             if ((int)resp.StatusCode != 200)
             {
                 AppLog.W(TAG, $"Update check HTTP {(int)resp.StatusCode}");
@@ -133,11 +142,10 @@ public static class ReleaseChecker
         return parts;
     }
 
-    private static readonly HttpClient Http = CreateClient();
-
     private static HttpClient CreateClient()
     {
-        var c = new HttpClient { Timeout = TimeSpan.FromMilliseconds(TimeoutMs) };
+        // Through the local Tor SOCKS5 listener only; see TorGate.
+        var c = TorGate.CreateTorClient(TimeSpan.FromMilliseconds(TimeoutMs));
         c.DefaultRequestHeaders.UserAgent.ParseAdd("DeltaTor-Windows");
         return c;
     }

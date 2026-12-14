@@ -37,8 +37,15 @@ object ReleaseChecker {
     private var latestUrl = ""
 
     suspend fun check(): Boolean = withContext(Dispatchers.IO) {
+        // Only ever after Tor is up, and only through Tor (see TorGate):
+        // the update check must not be the one direct request this app makes.
+        if (!TorGate.awaitConnected()) {
+            Log.w(TAG, "Update check skipped: Tor not connected")
+            AppState.updateRelease { it.copy(checking = false) }
+            return@withContext false
+        }
         try {
-            val conn = URL(API_LATEST).openConnection() as HttpURLConnection
+            val conn = URL(API_LATEST).openConnection(TorGate.localProxy()) as HttpURLConnection
             conn.connectTimeout = 8000
             conn.readTimeout = 8000
             conn.requestMethod = "GET"
