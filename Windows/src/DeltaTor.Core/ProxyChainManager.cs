@@ -24,7 +24,7 @@ public static class ProxyChainManager
 
     /// <summary>The daily-updated VPN Gate host list. Format: one `host[:port]` per line.</summary>
     private const string HostListUrl =
-        "https://github.com/Sign-Function/Vpn-Gate/raw/refs/heads/main/sstp_hosts.txt";
+        "https://github.com/hamid-ra/hlp_delta/raw/refs/heads/main/sstp_hosts.txt";
 
     /// <summary>What an untested/failed measurement is stored as.</summary>
     private const long NoDelay = -1L;

@@ -175,7 +175,7 @@ object ParallelTorManager {
         if (index <= 1) mode else "$mode$CopySep$index"
 
     private const val BRIDGE_BASE_URL =
-        "https://raw.githubusercontent.com/Sign-Function/Tor-Bridges-Collector/refs/heads/main/bridge"
+        "https://raw.githubusercontent.com/center2055/OnionHop-Bridges-Collector/refs/heads/main/bridge"
 
     /**
      * Remote bridge lists per transport. webtunnel is published as two files and
@@ -192,7 +192,7 @@ object ParallelTorManager {
         ),
         TRANSPORT_SNOWFLAKE to listOf("$BRIDGE_BASE_URL/snowflake.txt"),
         TRANSPORT_DNSTT to listOf("$BRIDGE_BASE_URL/dnstt.txt"),
-        TRANSPORT_MEEK_LITE to listOf("$BRIDGE_BASE_URL/meek_lite.txt"),
+        TRANSPORT_MEEK_LITE to listOf("$BRIDGE_BASE_URL/meek-azure.txt"),
         TRANSPORT_FRESH to listOf(
             "$BRIDGE_BASE_URL/webtunnel_72h.txt",
             "$BRIDGE_BASE_URL/vanilla_72h.txt",

@@ -6,7 +6,7 @@ using DeltaTor.Core.Util;
 namespace DeltaTor.Core;
 
 /// <summary>
-/// Checks GitHub for a newer DeltaTor release, raises an in-app banner (via
+/// Checks Codeberg for a newer DeltaTor release, raises an in-app banner (via
 /// <see cref="AppState.ReleaseState"/>) and a tray/toast notification whenever
 /// one exists, and opens the release page in a browser.
 ///
@@ -16,9 +16,9 @@ namespace DeltaTor.Core;
 public static class ReleaseChecker
 {
     private const string TAG = "ReleaseChecker";
-    private const string Repo = "Sign-Function/Delta-Tor";
-    private const string ApiLatest = "https://api.github.com/repos/" + Repo + "/releases/latest";
-    private const string GithubUrl = "https://github.com/" + Repo;
+    private const string Repo = "Delta-Kronecker/Delta-Tor";
+    private const string ApiLatest = "https://codeberg.org/api/v1/repos/" + Repo + "/releases/latest";
+    private const string CodebergUrl = "https://codeberg.org/" + Repo;
     private const int TimeoutMs = 8_000;
 
     /// <summary>The platform notification surface (Android: system notification id 42, channel updates).</summary>
@@ -32,7 +32,7 @@ public static class ReleaseChecker
         try
         {
             Process.Start(new ProcessStartInfo(
-                string.IsNullOrWhiteSpace(url) ? GithubUrl : url) { UseShellExecute = true });
+                string.IsNullOrWhiteSpace(url) ? CodebergUrl : url) { UseShellExecute = true });
         }
         catch (Exception e)
         {
@@ -62,7 +62,7 @@ public static class ReleaseChecker
             }
             tag = tag.Trim();
             if (tag.StartsWith("v", StringComparison.Ordinal)) tag = tag[1..];
-            if (string.IsNullOrWhiteSpace(htmlUrl)) htmlUrl = $"{GithubUrl}/releases/tag/{tag}";
+            if (string.IsNullOrWhiteSpace(htmlUrl)) htmlUrl = $"{CodebergUrl}/releases/tag/{tag}";
 
             var current = CurrentVersion();
             var newer = tag.Length > 0 && CompareVersions(current, tag) < 0;
@@ -79,7 +79,7 @@ public static class ReleaseChecker
             {
                 NotificationRaised?.Invoke(new ReleaseNotice(
                     $"DeltaTor {tag} available",
-                    "A new release is out \u2014 tap to open it on GitHub.",
+                    "A new release is out \u2014 tap to open it on Codeberg.",
                     htmlUrl));
             }
             return true;

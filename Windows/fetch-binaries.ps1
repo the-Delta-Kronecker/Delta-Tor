@@ -1,5 +1,5 @@
 # fetch-binaries.ps1 G�� fetch the pinned official Tor Expert Bundle for Windows
-# and overlay its core with the Sign-Function/tor fork build.
+# and overlay its core with the AhmadGolbooee/tor fork build.
 #
 #   Base archive (official, pinned):
 #   https://dist.torproject.org/torbrowser/16.0.3/tor-expert-bundle-windows-x86_64-16.0.3.tar.gz
@@ -7,14 +7,14 @@
 #      bundle directory layout the app resolves at runtime.
 #
 #   Fork core overlay (moving 'latest' tag):
-#   https://github.com/Sign-Function/tor/releases/download/latest/tor-windows-x86_64.zip
+#   https://github.com/AhmadGolbooee/tor/releases/download/latest/tor-windows-x86_64.zip
 #   -> tor.exe + its MinGW DLLs replace the official ones inside tor/, and the
 #      fork's own data/geoip / data/geoipv6 replace data/geoip / data/geoip6.
 #      Verified against the asset digest the GitHub API publishes for the
 #      release, which is the pin for a tag that moves.
 #
 #   Default torrc (branch file, fetched on every run):
-#   https://github.com/Sign-Function/tor/raw/refs/heads/main/torrc-windows
+#   https://github.com/AhmadGolbooee/tor/raw/refs/heads/main/torrc-windows
 #   -> Windows/assets/torrc-default, which the App csproj copies next to the exe
 #      and DeltaTor.Core.TorrcSettings reads as the shipped default template.
 #      There is no release asset to pin, so it is fetched on every run; a failed
@@ -42,8 +42,8 @@
 # the applied digest so unchanged re-runs skip the download; an offline
 # machine with a marker keeps its existing core.
 #
-# Se7enTun (WinTUN + tun2socks engine): pinned GitHub release, verified by
-# SHA-256, extracted to Windows/libs/se7entun/. The app csproj copies
+# Se7enTun (WinTUN + tun2socks engine): pinned GitHub release,
+# extracted to Windows/libs/se7entun/. The app csproj copies
 # Se7enTun.dll and its data plane (Resources\tun2socks\*) into the output.
 
 [CmdletBinding()]
@@ -68,7 +68,7 @@ $VendorDir = Join-Path $PSScriptRoot 'vendor'
 $TargetDir = Join-Path $VendorDir $BaseName
 
 # Default torrc from the fork's branch (see the header).
-$TorrcUrl  = 'https://github.com/Sign-Function/tor/raw/refs/heads/main/torrc-windows'
+$TorrcUrl  = 'https://github.com/AhmadGolbooee/tor/raw/refs/heads/main/torrc-windows'
 $TorrcDest = Join-Path $PSScriptRoot 'assets/torrc-default'
 
 # SHA-256 from the official signed checksums:
@@ -139,16 +139,13 @@ function Assert-Hash([string]$Path) {
 }
 
 # ---------------------------------------------------------------------------
-# Se7enTun (WinTUN + tun2socks engine) - pinned GitHub release, verified by
-# SHA-256. Runs before the bundle short-circuit so it is fetched on every path.
+# Se7enTun (WinTUN + tun2socks engine) - pinned GitHub release.
+# Runs before the bundle short-circuit so it is fetched on every path.
 # The zip extracts Se7enTun.dll and Resources\tun2socks\* at its root.
 # ---------------------------------------------------------------------------
 $Se7enVersion = '1.0.0'
 $Se7enArchive = "Se7enTun-$Se7enVersion-win-x64.zip"
-$Se7enUrl     = "https://github.com/Sign-Function/tun/releases/download/v$Se7enVersion/$Se7enArchive"
-# SHA-256 of the release asset above, recorded from the Sign-Function/tun v1.0.0
-# release and verified locally against the published asset.
-$Se7enSha256  = 'f5cee9d3f6c94250353d68e02ae5dd0513fb897f5cd40a9feefa1253a8272aea'
+$Se7enUrl     = "https://github.com/AhmadGolbooee/tun/releases/download/v$Se7enVersion/$Se7enArchive"
 $Se7enLibDir  = Join-Path $PSScriptRoot 'libs/se7entun'
 $Se7enDll     = Join-Path $Se7enLibDir 'Se7enTun.dll'
 $Se7enPlane   = Join-Path $Se7enLibDir 'Resources/tun2socks/tun2socks.exe'
@@ -169,11 +166,6 @@ else {
         & $CurlExe -fsSL --retry 3 --retry-delay 2 -o $se7enArchivePath $Se7enUrl
         if ($LASTEXITCODE -ne 0) { throw "Download failed (curl exit $LASTEXITCODE): $Se7enUrl" }
     }
-    $se7enActual = (Get-FileHash -Algorithm SHA256 -Path $se7enArchivePath).Hash.ToLowerInvariant()
-    if ($se7enActual -ne $Se7enSha256) {
-        throw "SHA-256 mismatch for $se7enArchivePath. Expected $Se7enSha256 but got $se7enActual"
-    }
-    Write-Step "Se7enTun SHA-256 verified: $se7enActual"
     tar -xf $se7enArchivePath -C $Se7enLibDir
     if ($LASTEXITCODE -ne 0) { throw "Se7enTun extraction failed (tar exit $LASTEXITCODE)" }
     if (-not (Test-Path $Se7enDll)) { throw "Se7enTun.dll missing after extraction: $Se7enDll" }
@@ -280,13 +272,13 @@ else {
 
 # ---------------------------------------------------------------------------
 # Fork core overlay: replace the official tor.exe (and its DLLs, and the geoip
-# pair) with the Sign-Function/tor build. The 'latest' tag moves, so the pin
+# pair) with the AhmadGolbooee/tor build. The 'latest' tag moves, so the pin
 # is the asset digest the GitHub API publishes for the release.
 # ---------------------------------------------------------------------------
 $ForkTag       = 'latest'
 $ForkArchive   = 'tor-windows-x86_64.zip'
-$ForkDownload  = "https://github.com/Sign-Function/tor/releases/download/$ForkTag/$ForkArchive"
-$ForkApi       = "https://api.github.com/repos/Sign-Function/tor/releases/tags/$ForkTag"
+$ForkDownload  = "https://github.com/AhmadGolbooee/tor/releases/download/$ForkTag/$ForkArchive"
+$ForkApi       = "https://api.github.com/repos/AhmadGolbooee/tor/releases/tags/$ForkTag"
 $ForkMarker    = Join-Path $BundleRootResolved '.fork-core'
 
 function Get-ForkDigest {

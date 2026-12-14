@@ -20,7 +20,7 @@
 
 #define AppName        "DeltaTor"
 #define AppPublisher   "Delta-Kronecker"
-#define AppUrl         "https://github.com/Sign-Function/Delta-Tor"
+#define AppUrl         "https://codeberg.org/Delta-Kronecker/Delta-Tor"
 #define AppExe         "DeltaTor.exe"
 #define PayloadDir     "deltator"
 #ifndef AppVersion

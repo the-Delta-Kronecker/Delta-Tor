@@ -224,7 +224,7 @@ jobs:
             "ndk;29.0.14206865"
 
       - name: Fetch the Tor core (libtor.so) and the default torrc for every ABI
-        # Neither is committed: the core comes from the Sign-Function/tor release
+        # Neither is committed: the core comes from the AhmadGolbooee/tor release
         # and is pinned by the SHA-256 the release publishes, and the default
         # torrc comes from the fork's branch (torrc-android).
         #

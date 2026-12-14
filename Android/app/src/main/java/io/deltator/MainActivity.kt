@@ -1000,7 +1000,7 @@ private fun WarnIcon(modifier: Modifier = Modifier, color: Color = DeltaTor.Ambe
     }
 }
 
-private const val REPO_URL = "https://github.com/Sign-Function/Delta-Tor"
+private const val REPO_URL = "https://codeberg.org/Delta-Kronecker/Delta-Tor"
 
 /** Delta's public Telegram channel: release and bridge announcements. */
 private const val TELEGRAM_CHANNEL_URL = "https://t.me/DeltaKroneckerGithub"

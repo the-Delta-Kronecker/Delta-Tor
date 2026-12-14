@@ -9,7 +9,7 @@ import kotlinx.coroutines.launch
  * Counts connections by downloading a one byte asset from a dedicated release
  * once per connect the user asks for.
  *
- * GitHub increments the download counter of a release asset on every request,
+ * Codeberg increments the download counter of a release asset on every request,
  * so the asset's download count is the number of connections. The asset is
  * read into memory and discarded immediately -- never written to disk -- so
  * there is no file to clean up and no storage is consumed.
@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 object ConnectCounter {
     private const val TAG = "ConnectCounter"
     private const val ASSET_URL =
-        "https://github.com/Sign-Function/Statistics/releases/download/DeltaTor/" +
+        "https://codeberg.org/Delta-Kronecker/Statistics/releases/download/DeltaTor/" +
             "connected-android"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

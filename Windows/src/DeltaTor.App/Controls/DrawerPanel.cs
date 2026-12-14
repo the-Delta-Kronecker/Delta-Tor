@@ -21,7 +21,7 @@ namespace DeltaTor.App.Controls;
 /// </summary>
 public sealed partial class DrawerPanel : Panel
 {
-    private const string RepoUrl = "https://github.com/Sign-Function/Delta-Tor";
+    private const string RepoUrl = "https://codeberg.org/Delta-Kronecker/Delta-Tor";
 
     /// <summary>Delta's public Telegram channel: release and bridge announcements.</summary>
     private const string TelegramChannelUrl = "https://t.me/DeltaKroneckerGithub";

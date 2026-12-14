@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
  * One GET for one statistic, retried only when the previous attempt really
  * failed.
  *
- * The install and connect numbers are GitHub release-asset download counters,
+ * The install and connect numbers are Codeberg release-asset download counters,
  * so the request *is* the event: every request that reaches the asset bumps the
  * number by one. That makes duplicates expensive and retries safe only when
  * the last request genuinely did not complete, which is exactly what this

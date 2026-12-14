@@ -7,7 +7,7 @@ namespace DeltaTor.Core;
 /// <summary>
 /// Counts installs by downloading a one byte asset from a dedicated release.
 ///
-/// GitHub increments the download counter of a release asset on every request,
+/// Codeberg increments the download counter of a release asset on every request,
 /// so a single successful fetch per installation is enough to make that number
 /// the install count. The asset is never stored and never parsed, only the
 /// counter matters.
@@ -26,7 +26,7 @@ public static class InstallCounter
     /// stay distinguishable in the same release (see PLAN 2.2).
     /// </summary>
     private const string AssetUrl =
-        "https://github.com/Sign-Function/Statistics/releases/download/DeltaTor/" +
+        "https://codeberg.org/Delta-Kronecker/Statistics/releases/download/DeltaTor/" +
         "install-windows";
 
     public static void CountInstall()

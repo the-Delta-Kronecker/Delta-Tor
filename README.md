@@ -1,13 +1,13 @@
 # DeltaTor
 
 <p align="center">
-  <a href="https://github.com/Sign-Function/Delta-Tor/releases/download/v2.3.9/deltator-android-v2.3.9.apk">
+  <a href="https://codeberg.org/Delta-Kronecker/Delta-Tor/releases/download/v2.3.9/deltator-android-v2.3.9.apk">
     <img src="https://github.com/user-attachments/assets/7b09e047-93d6-42c4-a0e8-78a328199b2c" width="460" />
   </a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Sign-Function/Delta-Tor/releases/download/v2.3.9/deltator-windows-x64-v2.3.9.zip">
+  <a href="https://codeberg.org/Delta-Kronecker/Delta-Tor/releases/download/v2.3.9/deltator-windows-x64-v2.3.9.zip">
     <img src="https://github.com/user-attachments/assets/320e3823-3525-40f0-9bea-6075790738bc" width="460" />  
   </a>
 </p>
@@ -44,7 +44,7 @@ No account, no registration, no setup: install, tap the ring, you are on Tor.
 
 ### A faster Tor core
 
-The bundled Tor is the [Sign-Function/tor](https://github.com/Sign-Function/tor) fork,
+The bundled Tor is the [AhmadGolbooee/tor](https://github.com/AhmadGolbooee/tor) fork,
 built for speed rather than parity with stock defaults:
 
 - **Conflux multi-path streams** — traffic flows over linked multi-leg circuits; the fork
@@ -85,7 +85,7 @@ that still gets through on heavily filtered networks.
 - **Proxy-only mode** — no VPN interface: Tor runs and any SOCKS5-capable app points at
   the endpoint shown on screen.
 - **Bridges under your control** — lists refresh daily from
-  [Sign-Function/Tor-Bridges-Collector](https://github.com/Sign-Function/Tor-Bridges-Collector)
+  [center2055/OnionHop-Bridges-Collector](https://github.com/center2055/OnionHop-Bridges-Collector)
   with a bundled offline copy, per-mode bridge stats, and a zip export of the working
   list to move a known-good setup to another device.
 - **Update notice, no self-install** — checks GitHub for a new release and opens the
@@ -108,7 +108,7 @@ that still gets through on heavily filtered networks.
 ## Install
 
 Grab the asset you need from the
-[releases page](https://github.com/Sign-Function/Delta-Tor/releases).
+[releases page](https://codeberg.org/Delta-Kronecker/Delta-Tor/releases).
 
 | Asset | Use it on | Size |
 |---|---|---|
@@ -291,7 +291,7 @@ connect that keeps failing and restarting.
 
 ### The Tor fork
 
-The core is built from [Sign-Function/tor](https://github.com/Sign-Function/tor).
+The core is built from [AhmadGolbooee/tor](https://github.com/AhmadGolbooee/tor).
 Beyond stock Tor it carries the Conflux management surface — `ConfluxEnabled`,
 `ConfluxClientUX`, `ConfluxNumSets`, `ConfluxNumLinkedSets`, `ConfluxNumLegs`,
 `ConfluxSetSelection`, `ConfluxSetRttPct` as real torrc options — which the shipped
@@ -335,7 +335,7 @@ fail.
 ### What is inside the apps
 
 On Android, `libtor` is the fork core fetched at build time per ABI from the
-[Sign-Function/tor](https://github.com/Sign-Function/tor) releases and verified against
+[AhmadGolbooee/tor](https://github.com/AhmadGolbooee/tor) releases and verified against
 the digest the release publishes (`Android/fetch-tor.sh`). The fork packages a *shared
 library* named `libtor.so` (no entry point) alongside the runnable `tor` program; the app
 execs the file `nativeLibraryDir/libtor.so` directly, so the script installs the runnable

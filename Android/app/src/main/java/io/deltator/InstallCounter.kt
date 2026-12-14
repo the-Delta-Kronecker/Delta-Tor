@@ -8,7 +8,7 @@ import kotlinx.coroutines.withContext
 /**
  * Counts installs by downloading a one byte asset from a dedicated release.
  *
- * GitHub increments the download counter of a release asset on every request,
+ * Codeberg increments the download counter of a release asset on every request,
  * so a single successful fetch per installation is enough to make that number
  * the install count. The asset is never stored and never parsed, only the
  * counter matters.
@@ -23,7 +23,7 @@ object InstallCounter {
     private const val PREFS = "deltator_install"
     private const val KEY_DONE = "counted_v1"
     private const val ASSET_URL =
-        "https://github.com/Sign-Function/Statistics/releases/download/DeltaTor/" +
+        "https://codeberg.org/Delta-Kronecker/Statistics/releases/download/DeltaTor/" +
             "install-Android"
 
     suspend fun countInstall(context: Context) = withContext(Dispatchers.IO) {

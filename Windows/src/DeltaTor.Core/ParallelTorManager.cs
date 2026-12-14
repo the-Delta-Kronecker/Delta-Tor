@@ -141,7 +141,7 @@ public static partial class ParallelTorManager
         index <= 1 ? mode : mode + CopySep + index;
 
     private const string BridgeBaseUrl =
-        "https://raw.githubusercontent.com/Sign-Function/Tor-Bridges-Collector/refs/heads/main/bridge";
+        "https://raw.githubusercontent.com/center2055/OnionHop-Bridges-Collector/refs/heads/main/bridge";
 
     /// <summary>
     /// Remote bridge lists per transport. webtunnel is published as two files

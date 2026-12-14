@@ -11,7 +11,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Looks for a newer DeltaTor release on GitHub and offers a link to it.
+ * Looks for a newer DeltaTor release on Codeberg and offers a link to it.
  *
  * DeltaTor deliberately cannot download or install its own updates. Doing that
  * needs android.permission.REQUEST_INSTALL_PACKAGES, and Google names "apps
@@ -29,9 +29,9 @@ import java.net.URL
  */
 object ReleaseChecker {
     private const val TAG = "ReleaseChecker"
-    private const val REPO = "Sign-Function/Delta-Tor"
-    private const val API_LATEST = "https://api.github.com/repos/$REPO/releases/latest"
-    private const val GITHUB_URL = "https://github.com/$REPO"
+    private const val REPO = "Delta-Kronecker/Delta-Tor"
+    private const val API_LATEST = "https://codeberg.org/api/v1/repos/$REPO/releases/latest"
+    private const val CODEBERG_URL = "https://codeberg.org/$REPO"
 
     /** The APK that fits this device, or the release page when none matched. */
     private var latestUrl = ""
@@ -51,7 +51,7 @@ object ReleaseChecker {
             }
             val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
             val tag = json.optString("tag_name").trim().removePrefix("v")
-            val page = json.optString("html_url").ifBlank { "$GITHUB_URL/releases/tag/$tag" }
+            val page = json.optString("html_url").ifBlank { "$CODEBERG_URL/releases/tag/$tag" }
             val asset = pickAsset(json, tag)
 
             val current = BuildConfig.VERSION_NAME.trim().removePrefix("v")
@@ -83,7 +83,7 @@ object ReleaseChecker {
      * owns the install.
      */
     fun openRelease(context: Context, url: String) {
-        val target = url.ifBlank { latestUrl.ifBlank { GITHUB_URL } }
+        val target = url.ifBlank { latestUrl.ifBlank { CODEBERG_URL } }
         try {
             context.startActivity(
                 Intent(Intent.ACTION_VIEW, Uri.parse(target))
