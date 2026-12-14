@@ -1,0 +1,105 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK platform, build-tools and NDK
+        run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -1)"
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --install \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;29.0.14206865"
+
+      - name: Fetch the Tor core (libtor.so) and the default torrc for every ABI
+        # Neither is committed: the core is fetched from the AhmadGolbooee/tor
+        # release and pinned by the SHA-256 the release publishes, and the default
+        # torrc comes from the fork's branch (torrc-android), so the app always
+        # builds on the newest fork core and its matching default config.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash Android/fetch-tor.sh --ci
+
+      - name: Make gradlew executable
+        run: chmod +x Android/gradlew
+
+      - name: Build debug APK
+        run: ./Android/gradlew -p Android assembleDebug --no-daemon
+
+      - name: Package the artifacts
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist/stage/apk dist/stage/symbols
+
+          # zip is present on the runner images, but the packaging must not be
+          # the reason a build fails, so fall back to the interpreter. The
+          # output has to be absolute: zip runs inside the staged directory.
+          pack() {
+            if command -v zip >/dev/null 2>&1; then
+              (cd "$1" && zip -qr "$2" .)
+            else
+              python3 -m zipfile -c "$2" "$1"
+            fi
+          }
+
+          # 1. The APK itself.
+          find Android/app/build/outputs/apk -name '*.apk' -exec cp {} dist/stage/apk/ \;
+          pack dist/stage/apk "$PWD/dist/deltator-debug-apk.zip"
+
+          # 2. Unstripped native libraries. Tor, lyrebird and hev-socks5-tunnel
+          #    are C, and a stack trace from a crash is unreadable without these.
+          for dir in \
+            Android/app/build/intermediates/merged_native_libs \
+            Android/app/build/intermediates/cxx \
+            Android/app/build/intermediates/staged_native_libs
+          do
+            if [ -d "$dir" ]; then
+              find "$dir" -name '*.so' -exec cp --parents {} dist/stage/symbols/ \;
+            fi
+          done
+          pack dist/stage/symbols "$PWD/dist/deltator-native-symbols.zip"
+
+          ls -la dist/*.zip
+
+      # No sources artifact: it was a `git archive` of the built commit, which is
+      # the repo itself and recoverable from the SHA in the run's name. At ~33 MB
+      # per push it was the second-largest thing the account stored, for a copy of
+      # data GitHub already keeps. The account's Actions storage is 0.5 GB, so
+      # every per-push megabyte is a real budget.
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: deltator-debug-apk
+          path: dist/deltator-debug-apk.zip
+          if-no-files-found: error
+          # Short by design: a debug build is for the run that made it, and old
+          # ones expiring on their own is what keeps the storage allowance from
+          # filling up again.
+          retention-days: 2
+
+      - name: Upload the native debug symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: deltator-native-symbols
+          path: dist/deltator-native-symbols.zip
+          if-no-files-found: error
+          retention-days: 2

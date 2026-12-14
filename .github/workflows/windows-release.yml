@@ -1,0 +1,443 @@
+name: Release Windows
+
+# Windows half of the single-release model: the same tag also triggers
+# release.yml (Android), so one GitHub release carries both platforms' assets
+# and ReleaseChecker keeps a single endpoint.
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build, e.g. v2.1.0 (workflow_dispatch only; blank on tag push)'
+        required: false
+        default: ''
+      allow_retag:
+        description: 'Move the tag if it already points at a different commit. Off by default: repointing a published tag breaks rebuilds of what people already downloaded.'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    # Secrets cannot be referenced in a step's `if:` at all, so whether this
+    # release can be signed is decided once, here, into an ordinary env var that
+    # the signing steps can test. Without a certificate the run still builds and
+    # publishes — unsigned, with a checksum file — instead of dying at the first
+    # signing step. See "Signing the Windows build" in README.md.
+    #
+    # The comparison to an empty string is spelled out rather than left to
+    # truthiness: env values arrive as strings, and every non-empty string is
+    # truthy, so a bare `if: env.HAS_SIGNING_CERT` would be true even when the
+    # value is "false". The output here is the literal text "true"/"false", which
+    # the step checks compare against exactly.
+    env:
+      HAS_SIGNING_CERT: ${{ secrets.WINDOWS_CERT_BASE64 != '' && secrets.WINDOWS_CERT_PASSWORD != '' && 'true' || 'false' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET SDK 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Resolve the tag, and refuse to move one that already exists
+        # Verbatim from release.yml (same guard, same reasoning): a tag is a
+        # promise about what people downloaded; an existing tag is only reused
+        # when it already points at this commit, and moving one needs opt-in.
+        id: tag
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          ALLOW_RETAG: ${{ inputs.allow_retag || 'false' }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --force --tags
+
+          # On workflow_dispatch GITHUB_REF_NAME is the branch, not a tag, so
+          # falling back to it blindly would happily create and push a release
+          # tag named after the branch. Only trust it when the ref really is a tag.
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            echo "::error::no tag given, and this run is not a tag push."
+            echo "::error::re-dispatch with a tag input such as v2.1.0, or push a v* tag."
+            exit 1
+          fi
+
+          # Check the shape before the tag is pushed. A tag is permanent and
+          # public, so "create it and let a later step complain" is the wrong
+          # order: it leaves a junk tag behind for every bad input.
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::tag '$TAG' is not vMAJOR.MINOR.PATCH, e.g. v2.1.0"; exit 1 ;;
+          esac
+
+          # Peel both sides to commits before comparing (annotated tags make
+          # the raw SHAs differ even when the tag is already correct).
+          EXISTING_COMMIT="$(git rev-parse -q --verify "refs/tags/$TAG^{commit}" || true)"
+          THIS_COMMIT="$(git rev-parse -q --verify "$GITHUB_SHA^{commit}" || true)"
+          if [ -n "$EXISTING_COMMIT" ]; then
+            if [ "$EXISTING_COMMIT" = "$THIS_COMMIT" ]; then
+              echo "Tag $TAG already points at this commit; reusing it as-is."
+            elif [ "$ALLOW_RETAG" = "true" ]; then
+              echo "::warning::repointing $TAG from $EXISTING_COMMIT to $THIS_COMMIT (allow_retag)"
+              git tag -f "$TAG" "$GITHUB_SHA"
+              git push origin "$TAG" --force
+            else
+              echo "::error::tag $TAG already exists on $EXISTING_COMMIT, and this run is $THIS_COMMIT."
+              echo "::error::re-running a published tag would make existing downloads irreproducible."
+              echo "::error::tag a new version instead, or re-dispatch with allow_retag=true if you really mean it."
+              exit 1
+            fi
+          else
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "$TAG"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Work out the version from the tag
+        # One source of truth: the tag. The exe's own FileVersion is derived
+        # from this (-p:Version), and the check below fails the release if the
+        # two ever disagree, so a mis-tagged build cannot ship.
+        id: version
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          case "$VERSION" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::tag '$TAG' is not MAJOR.MINOR.PATCH, e.g. v2.1.0"; exit 1 ;;
+          esac
+          echo "Building $TAG as version $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Decode the code-signing certificate
+        # Skipped entirely when the repo has no certificate, which is the current
+        # state: the release then ships unsigned with a SHA256SUMS file instead of
+        # failing here. With a certificate, an empty or wrong-password secret must
+        # still fail loudly — a 0-byte pfx would surface much later as an opaque
+        # signtool complaint, so it is opened right here where the reason is clear.
+        if: env.HAS_SIGNING_CERT == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_BASE64) -or
+              [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PASSWORD)) {
+            Write-Host "::error::secret WINDOWS_CERT_BASE64 or WINDOWS_CERT_PASSWORD is empty; the release cannot be signed"
+            exit 1
+          }
+          [IO.File]::WriteAllBytes("signing.pfx", [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64.Trim()))
+          if ((Get-Item signing.pfx).Length -eq 0) {
+            Write-Host "::error::certificate decoded to an empty file"
+            exit 1
+          }
+          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(
+            "signing.pfx", $env:WINDOWS_CERT_PASSWORD,
+            [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable)
+          Write-Host "Certificate opens: subject=$($cert.Subject), thumbprint=$($cert.Thumbprint)"
+
+      - name: Note that this release is unsigned
+        if: env.HAS_SIGNING_CERT != 'true'
+        shell: pwsh
+        env:
+          # Read again here so the message can say precisely which secret is
+          # missing, rather than only that "signing is off".
+          CERT_SET: ${{ secrets.WINDOWS_CERT_BASE64 != '' }}
+          PASS_SET: ${{ secrets.WINDOWS_CERT_PASSWORD != '' }}
+        run: |
+          Write-Host "::warning::building an UNSIGNED release (cert secret: $($env:CERT_SET), password secret: $($env:PASS_SET))"
+          "## Unsigned release" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "This repo has no complete code-signing secret pair, so setup.exe and DeltaTor.exe ship **unsigned**." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "`WINDOWS_CERT_BASE64` present: $($env:CERT_SET) — `WINDOWS_CERT_PASSWORD` present: $($env:PASS_SET)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "Windows will show an 'Unknown Publisher' prompt on install, and SmartScreen may warn." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "`SHA256SUMS.txt` in the release lists the digests, so users can verify the download by hand." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "See 'Signing the Windows build' in README.md for the free option for open-source projects." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Fetch pinned binaries (Tor Expert Bundle 16.0.1 + Se7enTun + default torrc)
+        run: ./Windows/fetch-binaries.ps1 -CI
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Publish the signed self-contained release app
+        # Self-contained, so a user installs nothing; the whole .NET runtime
+        # ships next to the exe. The exe version comes from the tag-derived
+        # property; the check below proves the property actually reached the
+        # version resource.
+        run: >
+          dotnet publish Windows/src/DeltaTor.App/DeltaTor.App.csproj
+          -c Release -r win-x64 --self-contained true --nologo
+          -p:Version=${{ steps.version.outputs.version }}
+
+      # The app is published self-contained: the .NET runtime must sit next to
+      # DeltaTor.exe, because a user installs nothing. Se7enTun resolves its
+      # data plane from the base dir's Resources subfolder (data/ at runtime),
+      # never from its own folder, and TorrcSettings reads the fetched default
+      # torrc from <base dir>\torrc-default. A missing copy of any of these only
+      # surfaces at runtime on a user's machine, so gate them here (the
+      # packaging step re-checks them in place).
+      - name: Verify the self-contained output and the fetched data plane
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = "Windows/src/DeltaTor.App/bin/Release/net8.0-windows10.0.19041.0/win-x64/publish"
+          foreach ($f in @(
+            "$out/DeltaTor.exe",
+            "$out/DeltaTor.dll",
+            "$out/DeltaTor.deps.json",
+            "$out/DeltaTor.runtimeconfig.json",
+            "$out/hostfxr.dll",
+            "$out/hostpolicy.dll",
+            "$out/coreclr.dll",
+            "$out/System.Private.CoreLib.dll",
+            "$out/System.Windows.Forms.dll",
+            "$out/Se7enTun.dll",
+            "$out/Resources/tun2socks/tun2socks.exe",
+            "$out/Resources/tun2socks/wintun.dll",
+            "$out/flags/de.png",
+            "$out/torrc-default")) {
+            if (-not (Test-Path $f)) { Write-Host "::error::missing $f"; exit 1 }
+            Write-Host "ok $f"
+          }
+          if ((Get-Item "$out/torrc-default").Length -eq 0) {
+            Write-Host "::error::$out/torrc-default is empty"
+            exit 1
+          }
+
+      - name: Sign the binaries we build
+        # Only our own artifact is signed: overwriting the signatures on the
+        # bundled upstream binaries (tor.exe, lyrebird.exe, tun2socks.exe,
+        # wintun.dll) would erase their authors' signatures, which users and
+        # mirrors verify. We only sign DeltaTor.exe.
+        if: env.HAS_SIGNING_CERT == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $appDir = "Windows/src/DeltaTor.App/bin/Release/net8.0-windows10.0.19041.0/win-x64/publish"
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) {
+            Write-Host "::error::no signtool.exe found; cannot sign"
+            exit 1
+          }
+          $files = @("$appDir\DeltaTor.exe")
+          foreach ($f in $files) {
+            if (-not (Test-Path $f)) { Write-Host "::error::cannot sign missing file $f"; exit 1 }
+          }
+          & $signtool.FullName sign /f signing.pfx /p $env:WINDOWS_CERT_PASSWORD `
+            /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 @files
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::signtool failed (exit $LASTEXITCODE)"
+            exit 1
+          }
+          & $signtool.FullName verify /pa $files[0]
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::signature verification failed"
+            exit 1
+          }
+
+      - name: Check the exe version matches the tag
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "Windows/src/DeltaTor.App/bin/Release/net8.0-windows10.0.19041.0/win-x64/publish/DeltaTor.exe"
+          $vi = (Get-Item $exe).VersionInfo
+          $fv = "$($vi.FileVersion)"
+          $tri = (($fv -split '\.') | Select-Object -First 3) -join '.'
+          Write-Host "$exe FileVersion=$fv ProductVersion=$($vi.ProductVersion)"
+          if ($tri -ne $env:EXPECTED_VERSION) {
+            Write-Host "::error::FileVersion $fv reports $tri but the tag says $($env:EXPECTED_VERSION)"
+            Write-Host "::error::a build that ignored -p:Version would ship under the wrong version."
+            exit 1
+          }
+
+      - name: Verify the binaries are signed by the expected certificate
+        # Same fail-closed philosophy as Android's pin check: signtool verify
+        # only proves *a* signature; the pin proves *whose*. The expected
+        # SHA-256 (DER) lives in Windows/release-signing-cert.sha256; the
+        # digest of the shipped exe is printed into the step summary when the
+        # file has no pin yet, so the first real signing run fills it in.
+        if: env.HAS_SIGNING_CERT == 'true'
+        shell: pwsh
+        env:
+          PIN_FILE: Windows/release-signing-cert.sha256
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "Windows/src/DeltaTor.App/bin/Release/net8.0-windows10.0.19041.0/win-x64/publish/DeltaTor.exe"
+          $sig = Get-AuthenticodeSignature -FilePath $exe
+          if (-not $sig.SignerCertificate) {
+            Write-Host "::error::$exe has no signer certificate"
+            exit 1
+          }
+          $actual = $sig.SignerCertificate.GetCertHashString([System.Security.Cryptography.HashAlgorithmName]::SHA256).ToLowerInvariant()
+          Write-Host "$exe signed by $actual (subject $($sig.SignerCertificate.Subject))"
+
+          # First 64-hex run in the pin file; comments/CRLF/BOM/colons are
+          # tolerated, exactly like the Android pin extraction.
+          $pin = ''
+          if (Test-Path $env:PIN_FILE) {
+            $text = [IO.File]::ReadAllText($env:PIN_FILE)
+            $text = $text -replace "^\xEF\xBB\xBF", ''
+            $line = ($text -split "`n" | Where-Object { $_ -notmatch '^\s*#' } | Select-Object -First 1)
+            if ($line) {
+              $hex = ($line -replace '[^0-9a-fA-F]', '')
+              if ($hex.Length -ge 64) { $pin = $hex.Substring(0, 64).ToLowerInvariant() }
+            }
+          }
+
+          if (-not $pin) {
+            "## Signing certificate not pinned yet" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            "Put the digest below into $($env:PIN_FILE) on one line (colons optional), then rerun. The release was not published." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            "" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            "- $actual" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            Write-Host "::error::$($env:PIN_FILE) has no 64-character SHA-256 fingerprint on a single line, so signer identity is NOT verified."
+            exit 1
+          }
+
+          if ($actual -ne $pin) {
+            Write-Host "::error::signed by $actual but the repo pins $pin"
+            Write-Host "::error::if the key was rotated on purpose, update $($env:PIN_FILE) in the same commit as the cert secret."
+            exit 1
+          }
+          Write-Host "The exe is signed by the pinned certificate $pin"
+
+      - name: Package the release installer and zip
+        # One publish output, one staging routine (build-installer.ps1), two
+        # deliverables: the folder a user extracts (setup.exe beside the
+        # deltator/ payload) and the portable zip of that same tree. The staged
+        # layout therefore exists in a single place and cannot drift between
+        # them. -SkipPublish reuses the signed publish output from the step
+        # above, so the exe inside the installer is the one already verified.
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG_NAME: ${{ steps.tag.outputs.tag }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # HAS_SIGNING_CERT comes from the job-level env, which every step
+          # inherits; reading it here is what keeps this step in step with the
+          # `if:` conditions above rather than re-deriving the same fact.
+          $signed = $env:HAS_SIGNING_CERT -eq 'true'
+
+          if ($signed) {
+            ./Windows/installer/build-installer.ps1 `
+              -Version $env:VERSION -Tag $env:TAG_NAME -SkipPublish `
+              -SignPfx signing.pfx -SignPassword $env:WINDOWS_CERT_PASSWORD
+          } else {
+            ./Windows/installer/build-installer.ps1 `
+              -Version $env:VERSION -Tag $env:TAG_NAME -SkipPublish
+          }
+
+          $setup = "dist/release/deltator-$($env:TAG_NAME)-windows-x64/setup.exe"
+          if (-not (Test-Path $setup)) { Write-Host "::error::no $setup"; exit 1 }
+
+          if ($signed) {
+            # Fail closed: with a certificate configured, an invalid signature
+            # means the signing itself broke, and shipping it would be worse than
+            # not publishing at all.
+            $sig = Get-AuthenticodeSignature -FilePath $setup
+            if ($sig.Status -ne 'Valid') {
+              Write-Host "::error::$setup is not validly signed ($($sig.Status))"
+              exit 1
+            }
+            Write-Host "$setup signed by $($sig.SignerCertificate.Subject)"
+          } else {
+            # Unsigned by design. Never claim otherwise, and never let a stray
+            # signature pass unnoticed: a partially signed release is a bug.
+            $sig = Get-AuthenticodeSignature -FilePath $setup
+            if ($sig.Status -ne 'NotSigned') {
+              Write-Host "::error::$setup carries a signature ($($sig.Status)) but no certificate secret is configured"
+              exit 1
+            }
+            Write-Host "$setup is unsigned (no certificate configured)"
+          }
+
+      - name: Write SHA256SUMS
+        # The substitute for a signature that users can actually check: a digest
+        # per published file. With a certificate this is belt-and-braces; without
+        # one it is the only integrity proof the download carries, and it costs
+        # nothing.
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG_NAME: ${{ steps.tag.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = "dist/release/deltator-$($env:TAG_NAME)-windows-x64"
+          if (-not (Test-Path $root)) {
+            $root = (Get-ChildItem "dist/release" -Directory -Filter "deltator-*-windows-x64" |
+              Select-Object -First 1).FullName
+          }
+          if (-not $root) { Write-Host "::error::no release folder found"; exit 1 }
+
+          $lines = New-Object System.Collections.Generic.List[string]
+          $setup = Join-Path $root 'setup.exe'
+          if (-not (Test-Path $setup)) { Write-Host "::error::no $setup"; exit 1 }
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          $lines.Add("$hash  setup.exe")
+          Write-Host "$hash  $setup"
+
+          # The portable zip as well: it is the other thing users download.
+          $zip = Get-ChildItem "dist/release" -Filter '*.zip' | Select-Object -First 1
+          if ($zip) {
+            $hash = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $lines.Add("$hash  $($zip.Name)")
+            Write-Host "$hash  $($zip.FullName)"
+          }
+          $lines | Set-Content "dist/release/SHA256SUMS.txt" -Encoding ascii
+          Get-Content "dist/release/SHA256SUMS.txt"
+          Write-Host "wrote $($lines.Count) digest(s) for $($env:TAG_NAME)"
+
+      - name: Upload the release installer and zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: deltator-release-windows
+          path: |
+            dist/release/*.zip
+            dist/release/SHA256SUMS.txt
+            dist/release/deltator-*-windows-x64/setup.exe
+          if-no-files-found: error
+          # The installer and zip are attached to the GitHub release below, which
+          # is where they are meant to live; this copy only has to outlive the
+          # run. The account's Actions storage is 0.5 GB and the release assets do
+          # not count against it, so nothing is lost by letting this expire.
+          retention-days: 2
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          # The portable zip, plus the installer on its own for users who already
+          # have the payload folder. The full installer folder travels as the zip.
+          # SHA256SUMS.txt lets a user verify the download without a signature.
+          files: |
+            dist/release/*.zip
+            dist/release/SHA256SUMS.txt
+            dist/release/deltator-*-windows-x64/setup.exe
+          generate_release_notes: true

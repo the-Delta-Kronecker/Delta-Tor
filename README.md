@@ -430,40 +430,17 @@ the EU and the UK.
 
 ### CI
 
-The workflows live in `.forgejo/workflows/` and run on [Codeberg](https://codeberg.org)'s
-Forgejo Actions. **Nothing runs on push** — every workflow is manual
-(*Actions → the workflow → Run workflow*), so a build is always something a person asked for.
+The workflows live in `.github/workflows/` and run on GitHub Actions.
 
-| Workflow | Does |
-|---|---|
-| `android-build.yml` | debug APK + native symbols as run artifacts |
-| `windows-build.yml` | Windows portable app + zip + symbols as run artifacts (Linux runner, cross-compiled) |
-| `release.yml` | build a tag's signed APKs, verify the signer against the pinned certificate, optionally publish a Codeberg release |
-| `windows-release.yml` | build a tag's portable Windows app on Linux; optional `setup.exe` job on a Windows runner; optionally publish a Codeberg release |
+| Workflow | Trigger | Does |
+|---|---|---|
+| `android-build.yml` | push to `main`, manual | debug APK and native symbols as artifacts |
+| `windows-build.yml` | push to `main`, PRs, manual | Windows portable app + zip and native symbols as artifacts |
+| `release.yml` | tag `v*`, manual with a tag input | signed APKs, signature verification, GitHub release |
+| `windows-release.yml` | tag `v*`, manual with a tag input | signed Windows installer folder + portable zip, GitHub release |
 
-Two things differ from a GitHub runner, and both are in the workflows' comments:
-
-- **Codeberg hosts only Linux runners** (`codeberg-tiny/small/medium`, amd64, capped at
-  10 minutes / 8 GB, and no Android SDK in the image). The Android workflows therefore install
-  the command-line tools, platform, build-tools and NDK themselves, and a Gradle + NDK build
-  sits close to the 10-minute ceiling.
-- **Windows builds on Linux too**, via `EnableWindowsTargeting`: .NET cross-compiles the
-  `win-x64` app from Linux, and the workflows run on the `pwsh-*` image (the act image plus
-  PowerShell, which the act image itself does not carry). That produces the portable app and
-  its zip. The only piece that genuinely needs Windows is `setup.exe`, because **Inno Setup has
-  no Linux build** — so it is an optional second job behind `with_installer`, needing a
-  self-hosted Windows runner (`self-hosted,windows`, with the .NET 8 SDK and Inno Setup 6).
-  Without it a release still ships the portable build, which is the whole app.
-
-**The workflows create and move the tag.** Dispatch a release workflow with a version in the
-`tag` input (`v2.3.10`): the tag is created at the commit the run builds, or, if it already
-exists somewhere else, **moved** to that commit — so re-dispatching a version rebuilds the
-current code. Publishing is gated behind a `publish` input that defaults to off, so a run can
-create the tag, build and verify without anything becoming public.
-
-One caveat: this repository's tag protection rule for `v*` must allowlist the account the
-workflow runs as. Forgejo checks only that allowlist (no token or permission bypasses it), and
-the workflow fails with a message naming the setting if the account is missing.
+All workflows install their own SDK/build tools and pinned toolchain, so no runner setup is
+needed. One `v*` tag publishes both platforms' assets to the same GitHub release.
 
 ### Privacy
 

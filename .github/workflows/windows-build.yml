@@ -1,0 +1,124 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET SDK 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      # Tor Expert Bundle (tor/lyrebird/geoip) plus Se7enTun (the WinTUN +
+      # tun2socks engine) plus the fork's default torrc (torrc-windows from the
+      # branch). The binaries are pinned and SHA-256 verified by the script; it
+      # must run before dotnet publish, which copies them into the app output.
+      - name: Fetch pinned binaries (Tor Expert Bundle 16.0.1 + Se7enTun + default torrc)
+        run: ./Windows/fetch-binaries.ps1 -CI
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Publish (self-contained, so no .NET install is needed)
+        run: >
+          dotnet publish Windows/src/DeltaTor.App/DeltaTor.App.csproj
+          -c Release -r win-x64 --self-contained true --nologo
+
+      # The app is published self-contained: the .NET runtime must sit next to
+      # DeltaTor.exe, because a user installs nothing. Se7enTun resolves its
+      # data plane from <base dir>\Resources\tun2socks\ (at runtime the base dir
+      # is the packaged data/ folder), never from its own folder, and
+      # TorrcSettings reads the fetched default torrc from <base dir>\torrc-default.
+      # A missing copy of any of these only surfaces at runtime on a user's
+      # machine, so gate them here (the packaging step re-checks them in place).
+      - name: Verify the self-contained output and the fetched data plane
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = "Windows/src/DeltaTor.App/bin/Release/net8.0-windows10.0.19041.0/win-x64/publish"
+          foreach ($f in @(
+            "$out/DeltaTor.exe",
+            "$out/DeltaTor.dll",
+            "$out/DeltaTor.deps.json",
+            "$out/DeltaTor.runtimeconfig.json",
+            "$out/hostfxr.dll",
+            "$out/hostpolicy.dll",
+            "$out/coreclr.dll",
+            "$out/System.Private.CoreLib.dll",
+            "$out/System.Windows.Forms.dll",
+            "$out/Se7enTun.dll",
+            "$out/Resources/tun2socks/tun2socks.exe",
+            "$out/Resources/tun2socks/wintun.dll",
+            "$out/flags/de.png",
+            "$out/torrc-default")) {
+            if (-not (Test-Path $f)) { Write-Host "::error::missing $f"; exit 1 }
+            Write-Host "ok $f"
+          }
+          if ((Get-Item "$out/torrc-default").Length -eq 0) {
+            Write-Host "::error::$out/torrc-default is empty"
+            exit 1
+          }
+
+      - name: Package the installer, the portable app and the sources
+        # The portable staging, the setup.exe build and the layout gates all live
+        # in build-installer.ps1, which the release workflow calls too: one
+        # definition of the shipped layout, exercised on every push.
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Inno Setup is preinstalled on the windows runners; fail loudly rather
+          # than shipping a build with no installer if that ever changes.
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Host "::error::Inno Setup 6 (ISCC.exe) not found on the runner"
+            exit 1
+          }
+          ./Windows/installer/build-installer.ps1 -SkipPublish
+
+          # Managed PDBs: a stack trace from a crash is unreadable without them.
+          # (Se7enTun ships its own pdb in its release zip.)
+          $sym = "dist/stage/deltator-native-symbols"
+          New-Item -ItemType Directory -Force -Path $sym | Out-Null
+          Get-ChildItem -Recurse "Windows/src" -Filter *.pdb -ErrorAction SilentlyContinue |
+            ForEach-Object { Copy-Item $_.FullName $sym }
+
+      # No sources artifact: it was a `git archive` of the built commit, which is
+      # the repo itself and recoverable from the SHA in the run's name. At ~33 MB
+      # per push it was the second-largest thing the account stored, for a copy of
+      # data GitHub already keeps. The account's Actions storage is 0.5 GB, so
+      # every per-push megabyte is a real budget.
+      - name: Upload the installer and portable app
+        uses: actions/upload-artifact@v4
+        with:
+          name: deltator-debug-windows
+          # The release folder only, not the zip of it: setup.exe with its
+          # deltator/ payload beside it, ready to run. upload-artifact wraps
+          # everything in its own zip, so including the .zip too would ship the
+          # same ~90 MB twice.
+          path: dist/release/deltator-*-windows-x64
+          if-no-files-found: error
+          # Short by design: a debug build is for the run that made it, and old
+          # ones expiring on their own is what keeps the storage allowance from
+          # filling up again.
+          retention-days: 2
+
+      - name: Upload the native debug symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: deltator-native-symbols
+          path: dist/stage/deltator-native-symbols
+          if-no-files-found: error
+          retention-days: 2
