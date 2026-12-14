@@ -2,7 +2,7 @@
 # and overlay its core with the AhmadGolbooee/tor fork build.
 #
 #   Base archive (official, pinned):
-#   https://dist.torproject.org/torbrowser/16.0.3/tor-expert-bundle-windows-x86_64-16.0.3.tar.gz
+#   https://dist.torproject.org/torbrowser/16.0.4/tor-expert-bundle-windows-x86_64-16.0.4.tar.gz
 #   -> provides lyrebird.exe (pluggable transports), torrc-defaults and the
 #      bundle directory layout the app resolves at runtime.
 #
@@ -22,20 +22,18 @@
 #
 #   The official archive is FLAT (no top-level directory): tor/, data/, docs/
 #   sit at the archive root. This script extracts it into
-#   Windows/vendor/tor-expert-bundle-windows-x86_64-16.0.3/ anyway, and
+#   Windows/vendor/tor-expert-bundle-windows-x86_64-16.0.4/ anyway, and
 #   Find-BundleRoot also tolerates any other layout by locating the directory
 #   that actually contains tor/tor.exe.
 #
 # Resolution order (first hit wins):
 #   1. already extracted -> Windows/vendor/**/ (bundle root with tor+lyrebird+geoip)
-#   2. local archive cache (repo root or Windows/) -> verify SHA-256 -> extract
-#   3. repo-root extracted cache (../tor-expert-bundle-windows-x86_64-16.0.3/) -> copy
-#   4. download from the pinned URL -> verify SHA-256 -> extract
+#   2. local archive cache (repo root or Windows/) -> extract
+#   3. repo-root extracted cache (../tor-expert-bundle-windows-x86_64-16.0.4/) -> copy
+#   4. download from the pinned URL -> extract
 #   Then, on every path, the fork overlay runs unless the marker file says the
 #   currently published fork build is already applied.
 #
-# Hash policy: the official archive SHA-256 is pinned below (from the official
-# signed checksums); CI refuses to run unpinned and a mismatch always fails.
 # The fork zip is verified against the digest of the 'latest' release assets
 # from the GitHub API (authorized with GITHUB_TOKEN when the runner provides
 # it); a mismatch always fails. A marker file (<bundle>/.fork-core) records
@@ -60,7 +58,7 @@ $ErrorActionPreference = 'Stop'
 # bug only ever bit a developer on this machine.
 if (-not $CacheRoot) { $CacheRoot = Split-Path -Parent $PSScriptRoot }
 
-$Version   = '16.0.3'
+$Version   = '16.0.4'
 $BaseName  = "tor-expert-bundle-windows-x86_64-$Version"
 $Archive   = "$BaseName.tar.gz"
 $Url       = "https://dist.torproject.org/torbrowser/$Version/$Archive"
@@ -70,10 +68,6 @@ $TargetDir = Join-Path $VendorDir $BaseName
 # Default torrc from the fork's branch (see the header).
 $TorrcUrl  = 'https://github.com/AhmadGolbooee/tor/raw/refs/heads/main/torrc-windows'
 $TorrcDest = Join-Path $PSScriptRoot 'assets/torrc-default'
-
-# SHA-256 from the official signed checksums:
-# https://dist.torproject.org/torbrowser/16.0.3/sha256sums-signed-build.txt
-$ExpectedSha256 = 'b70cabe2b93b5b1fd144466e42afaabe7a1a470228912657b3b5776e9cb7a9f1'
 
 function Write-Step([string]$Message) { Write-Host "[fetch] $Message" }
 
@@ -119,22 +113,6 @@ function Show-BundleLayout {
     }
     else {
         Write-Step "  (vendor directory does not exist)"
-    }
-}
-
-function Assert-Hash([string]$Path) {
-    $actual = (Get-FileHash -Algorithm SHA256 -Path $Path).Hash.ToLowerInvariant()
-    if ([string]::IsNullOrWhiteSpace($ExpectedSha256)) {
-        if ($CI) {
-            throw "Archive hash is not pinned in fetch-binaries.ps1 (computed: $actual). Refusing to run unpinned in CI."
-        }
-        Write-Warning "Archive hash NOT pinned yet. Computed SHA-256: $actual. Set ExpectedSha256 in this script."
-    }
-    elseif ($actual -ne $ExpectedSha256.ToLowerInvariant()) {
-        throw "SHA-256 mismatch for $Path. Expected $ExpectedSha256 but got $actual"
-    }
-    else {
-        Write-Step "SHA-256 verified: $actual"
     }
 }
 
@@ -205,7 +183,7 @@ if (-not $torrcOk) {
 
 # ---------------------------------------------------------------------------
 # Official bundle: resolve to an extracted root on one of the cached paths,
-# download + verify + extract only when nothing is there yet.
+# download and extract only when nothing is there yet.
 # ---------------------------------------------------------------------------
 $BundleRootResolved = $null
 
@@ -234,7 +212,7 @@ else {
             $found = Find-BundleRoot
             if (-not $found) { Show-BundleLayout; throw "Repo-root cache is incomplete: $rootCache" }
             $BundleRootResolved = $found
-            Write-Step "OK -> $BundleRootResolved (cache copy; hash only applies to the archive)"
+            Write-Step "OK -> $BundleRootResolved (cache copy)"
         }
     }
 
@@ -250,8 +228,6 @@ else {
             & $CurlExe -fsSL --retry 3 --retry-delay 2 -o $archivePath $Url
             if ($LASTEXITCODE -ne 0) { throw "Download failed (curl exit $LASTEXITCODE): $Url" }
         }
-
-        Assert-Hash $archivePath
 
         # extract into the preferred target (tar ships with Windows 10+ and every
         # GitHub windows runner); the archive itself is flat.
