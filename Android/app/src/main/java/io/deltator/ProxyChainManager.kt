@@ -35,7 +35,7 @@ private const val TAG = "ChainList"
 
 /** The daily-updated VPN Gate host list. Format: one `host[:port]` per line. */
 private const val HOSTLIST_URL =
-    "https://github.com/AhmadGolbooee/SSTP-VpnGate/raw/refs/heads/main/sstp_hosts.txt"
+    "https://github.com/soosisite/SSTP-VpnGate/raw/refs/heads/main/sstp_hosts.txt"
 
 /** What an untested/failed measurement is stored as. */
 private const val NO_DELAY = -1L
