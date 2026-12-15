@@ -270,7 +270,7 @@ end;
   is (or was) installed here. Tell the user, offer the update, and on Update:
   stop the app and its Tor cores, delete the state folder *and* the program
   folder the record points at, then let setup continue -- the wizard and the
-  [Files] copy that follows are the ordinary first-install path, so nothing
+  file copy that follows are the ordinary first-install path, so nothing
   else has to special-case an upgrade.
 
   Returns True when setup may continue (no old install, or the user just
@@ -279,8 +279,8 @@ end;
   installing beside a live copy. }
 function PromptUpdateFromExistingInstall(): Boolean;
 var
-  OldDir, OldVersion, Answer: string;
-  Msg: string;
+  OldDir, OldVersion, Msg: string;
+  Answer: Integer;
 begin
   Result := True;
   if not DirExists(StateDir()) then Exit;
@@ -299,7 +299,7 @@ begin
   Answer := MsgBox(Msg, mbConfirmation, MB_YESNO);
 
   { No: the user keeps the old install untouched and setup stops. Yes leaves
-    [Files] and the pages below to do a clean first install. }
+    the file copy and the pages below to do a clean first install. }
   if Answer <> IDYES then
   begin
     Result := False;
