@@ -17,6 +17,13 @@
 ;
 ; Compile with: ISCC.exe /DAppVersion=2.0.0 DeltaTor.iss
 ; (CI calls Windows/installer/build-installer.ps1, which does the staging.)
+;
+; Update from an existing install: when the previous install's state folder
+; (%LOCALAPPDATA%\DeltaTor, with its install.ini record) is present, setup
+; offers the user an Update button before the wizard starts. Choosing it stops
+; the running app and its Tor cores, wipes both the state folder and the
+; recorded InstallDir, and then installs afresh -- the same path a first-time
+; install takes. See PromptUpdateFromExistingInstall in [Code].
 
 #define AppName        "DeltaTor"
 #define AppPublisher   "Delta-Kronecker"
@@ -173,12 +180,171 @@ begin
     Result := Pos(LowerCase('{#AppExe}'), LowerCase(LoadTextFile(OutFile))) > 0;
 end;
 
+
+{ Read one value from install.ini's [DeltaTor] section ('' when absent). Pascal
+  Script has no INI reader wired to arbitrary paths, so parse it directly,
+  mirroring InstallRecord.Read in the app: comment lines, surrounding
+  whitespace, case-insensitive section and key. }
+function ReadInstallRecord(const KeyName: string): string;
+var
+  Lines: TArrayOfString;
+  I: Integer;
+  Line, Name: string;
+  Eq: Integer;
+  InSection: Boolean;
+begin
+  Result := '';
+  if not LoadStringsFromFile(StateDir() + '\install.ini', Lines) then Exit;
+  InSection := False;
+  for I := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    Line := Trim(Lines[I]);
+    if (Line = '') or (Line[1] = ';') or (Line[1] = '#') then Continue;
+    if (Line[1] = '[') and (Line[Length(Line)] = ']') then
+    begin
+      InSection :=
+        CompareText(Trim(Copy(Line, 2, Length(Line) - 2)), StateDirName) = 0;
+      Continue;
+    end;
+    if not InSection then Continue;
+    Eq := Pos('=', Line);
+    if Eq <= 1 then Continue;
+    Name := Trim(Copy(Line, 1, Eq - 1));
+    if CompareText(Name, KeyName) = 0 then
+    begin
+      Result := Trim(Copy(Line, Eq + 1, Length(Line)));
+      Exit;
+    end;
+  end;
+end;
+
+{ Close everything the update has to stop before a folder can be deleted:
+  the app itself and the Tor cores it spawns (the Tor bundle's tor.exe and
+  lyrebird.exe, and tun2socks.exe). The app runs elevated, so a plain kill may
+  fail with "access denied" - that is why the caller verifies afterwards and
+  tells the user, instead of deleting a live tree half-way. }
+procedure StopDeltaTorProcesses();
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM {#AppExe} /T /F',
+       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM tor.exe /T /F',
+       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM lyrebird.exe /T /F',
+       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM tun2socks.exe /T /F',
+       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(1500);
+end;
+
+{ Is any DeltaTor process still alive - the app or one of its Tor cores - so a
+  folder it holds open cannot be deleted? Same tasklist-to-temp-file approach
+  as IsAppRunning, widened to the core image names. }
+function AnyDeltaTorRunning(): Boolean;
+var
+  ResultCode: Integer;
+  OutFile, Text: string;
+  I: Integer;
+  Names: TArrayOfString;
+begin
+  Result := False;
+  Names := ['{#AppExe}', 'tor.exe', 'lyrebird.exe', 'tun2socks.exe'];
+  OutFile := ExpandConstant('{tmp}\deltator-tasklist.txt');
+  for I := 0 to GetArrayLength(Names) - 1 do
+  begin
+    DeleteFile(OutFile);
+    Exec(ExpandConstant('{cmd}'),
+         '/C tasklist /FI "IMAGENAME eq ' + Names[I] + '" /NH > "' + OutFile + '"',
+         '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Text := LowerCase(LoadTextFile(OutFile));
+    if Pos(LowerCase(Names[I]), Text) > 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+{ Update path. An install record in the state folder means an older DeltaTor
+  is (or was) installed here. Tell the user, offer the update, and on Update:
+  stop the app and its Tor cores, delete the state folder *and* the program
+  folder the record points at, then let setup continue -- the wizard and the
+  [Files] copy that follows are the ordinary first-install path, so nothing
+  else has to special-case an upgrade.
+
+  Returns True when setup may continue (no old install, or the user just
+  updated from it), False when the user declined the update or the old copy
+  could not be stopped, in which case setup stops here rather than silently
+  installing beside a live copy. }
+function PromptUpdateFromExistingInstall(): Boolean;
+var
+  OldDir, OldVersion, Answer: string;
+  Msg: string;
+begin
+  Result := True;
+  if not DirExists(StateDir()) then Exit;
+  if not FileExists(StateDir() + '\install.ini') then Exit;
+
+  OldDir := ReadInstallRecord('InstallDir');
+  OldVersion := ReadInstallRecord('Version');
+
+  Msg :=
+    'An existing DeltaTor install was found.' + #13#10#13#10 +
+    'Version installed: ' + OldVersion + #13#10 +
+    'Program folder:' + #13#10 + OldDir + #13#10#13#10 +
+    'Update to version {#AppVersion}? This closes DeltaTor and its Tor ' +
+    'cores, removes the old install (program folder and saved data), and ' +
+    'then installs the new version.';
+  Answer := MsgBox(Msg, mbConfirmation, MB_YESNO);
+
+  { No: the user keeps the old install untouched and setup stops. Yes leaves
+    [Files] and the pages below to do a clean first install. }
+  if Answer <> IDYES then
+  begin
+    Result := False;
+    Exit;
+  end;
+
+  StopDeltaTorProcesses();
+  if AnyDeltaTorRunning() then
+  begin
+    MsgBox(
+      'DeltaTor is still running, so the update cannot remove it.' + #13#10#13#10 +
+      'It runs with administrator rights, so this setup cannot close it for ' +
+      'you. Please quit DeltaTor from its tray icon (or Task Manager), then ' +
+      'run setup.exe again.',
+      mbError, MB_OK);
+    Result := False;
+    Exit;
+  end;
+
+  { Both folders go: the recorded program folder (from install.ini) and the
+    state folder (%LOCALAPPDATA%\DeltaTor). The state folder holds the app's
+    own settings and connection data, which is what "update" means here: a
+    clean slate, exactly as if the old copy had been uninstalled first. }
+  if (OldDir <> '') and DirExists(OldDir) then
+    DelTree(OldDir, True, True, True);
+  DelTree(StateDir(), True, True, True);
+end;
+
 { Refuse to start without the payload. setup.exe is a few megabytes and the app
   is not inside it, so "setup.exe downloaded on its own" has to fail with a
   sentence that says what to do, not with an Inno file-not-found error later. }
 function InitializeSetup(): Boolean;
 begin
   Result := True;
+
+  { First: offer the update from an existing install (see
+    PromptUpdateFromExistingInstall). It runs before the payload check so a
+    user who declines is told nothing is wrong with the release folder -
+    setup simply does not continue. }
+  if not PromptUpdateFromExistingInstall() then
+  begin
+    Result := False;
+    Exit;
+  end;
+
   if FileExists(ExpandConstant('{src}\{#PayloadDir}\{#AppExe}')) then Exit;
 
   MsgBox(
