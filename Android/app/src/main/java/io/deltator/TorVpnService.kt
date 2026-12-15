@@ -174,6 +174,20 @@ class TorVpnService : VpnService() {
         private const val STALL_RECOVERY_AFTER_MS = 60_000L
 
         /**
+         * How many times a connect re-runs the port cleanup before giving up.
+         *
+         * A reserved port that is still held after a cleanup pass means a core
+         * from a previous run is still alive and holding it, so the pass stops
+         * those cores and the connect tries again on its own. Only three
+         * consecutive passes that all leave ports held are reported as an
+         * error instead of being retried forever.
+         */
+        private const val PORT_FREE_MAX_ATTEMPTS = 3
+
+        /** Pause between two cleanup passes while ports are still held. */
+        private const val PORT_FREE_RETRY_DELAY_MS = 1_000L
+
+        /**
          * How many times one connect may stop and start again after running out of
          * time. Two is enough to get past a bridge list that has gone stale and a
          * moment of a network that is being interfered with, and low enough that a
@@ -554,32 +568,63 @@ class TorVpnService : VpnService() {
         // this connect is about to bind is verified free. A base port that is
         // still held here is fatal: the bridge cannot bind it, and an error
         // pointing at the holder is better than Tor racing a bind that lost.
-        // A runner port held by another app is not fatal: that one transport
-        // fails its bind and the race reports it, as it would for any dead
-        // bridge list -- the other transports can still win.
+        // The blocked range is expected to be empty at this point: cleanup
+        // already stopped what it could of ours and waited the range out.
+        // A port still held after a cleanup pass means a core from a previous
+        // run is still alive on it. Stop those cores and try again on our own;
+        // only three held cleanup passes in a row are an error, so a slow
+        // teardown never costs the user a press and a held port never starts
+        // a race it cannot bind.
         Log.i(TAG, "Checking for leftovers of previous runs")
-        val leftovers = withContext(Dispatchers.IO) {
-            ConnectCleanup.run(applicationContext, proxyPort)
-        }
-        Log.i(
-            TAG,
-            "Pre-connect cleanup: ${leftovers.orphanCoresKilled} orphan core(s) killed, " +
-                "${leftovers.ownHoldersKilled} own port holder(s) freed, " +
-                "${leftovers.blocked.size} port(s) blocked"
-        )
-        leftovers.blocked.firstOrNull { it.port == proxyPort }?.let { holder ->
-            val what = when {
-                holder.ours == true ->
-                    "a leftover DeltaTor process that would not exit"
-                holder.pid != null ->
-                    "another app (${holder.describe()})"
-                else -> "an unknown process"
+        var leftovers: ConnectCleanup.Report? = null
+        for (attempt in 1..PORT_FREE_MAX_ATTEMPTS) {
+            val report = withContext(Dispatchers.IO) {
+                ConnectCleanup.run(applicationContext, proxyPort)
             }
-            val advice = if (holder.ours == true) "Force-stop DeltaTor from the system " +
-                "app info, or" else "Close that app, or"
+            leftovers = report
+            Log.i(
+                TAG,
+                "Pre-connect cleanup (attempt $attempt/$PORT_FREE_MAX_ATTEMPTS): " +
+                    "${report.orphanCoresKilled} orphan core(s) killed, " +
+                    "${report.ownHoldersKilled} own port holder(s) freed, " +
+                    "${report.blocked.size} port(s) blocked"
+            )
+            if (report.everyPortFree) break
+            if (attempt < PORT_FREE_MAX_ATTEMPTS) {
+                Log.w(
+                    TAG,
+                    "ports still held after cleanup attempt $attempt: " +
+                        report.blocked.joinToString(", ") { "port ${it.port} by ${it.describe()}" } +
+                        "; stopping leftover cores and retrying"
+                )
+                withContext(Dispatchers.IO) {
+                    ParallelTorManager.stopAllAndWait(proxyPort)
+                }
+                delay(PORT_FREE_RETRY_DELAY_MS)
+            }
+        }
+        if (leftovers != null && !leftovers.everyPortFree) {
+            val held = leftovers.blocked.joinToString(", ") { holder ->
+                val what = when {
+                    holder.ours == true -> "a leftover DeltaTor process that would not exit"
+                    holder.pid != null -> "another app (${holder.describe()})"
+                    else -> "an unknown process"
+                }
+                "port ${holder.port} is held by $what"
+            }
+            val baseHeldBySelf = leftovers.blocked.any {
+                it.port == proxyPort && it.ours == true
+            }
+            val advice = if (baseHeldBySelf) {
+                "Force-stop DeltaTor from the system app info, or pick a " +
+                    "different port in the app settings."
+            } else {
+                "Close the app holding it, or pick a different port in the " +
+                    "app settings."
+            }
             fail(
-                "SOCKS5 port $proxyPort on 127.0.0.1 is held by $what and could not be " +
-                    "freed. $advice pick a different port in the app settings."
+                "Ports could not be freed after $PORT_FREE_MAX_ATTEMPTS cleanup " +
+                    "attempts: $held. $advice"
             )
             return null
         }
