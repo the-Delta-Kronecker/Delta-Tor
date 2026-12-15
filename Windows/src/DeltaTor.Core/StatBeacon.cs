@@ -8,7 +8,9 @@ namespace DeltaTor.Core;
 /// The gate every well-known HTTPS request (statistic counters and the
 /// update check) must pass before it may touch the network: DeltaTor is a
 /// Tor client, so none of its own requests may leak onto the plain network.
-/// A request waits until Tor reports connected and then goes out only
+/// A request waits until Tor reports connected and the tunnel is
+/// confirmed stable (one minute after exit confirmation; see
+/// <see cref="TorGate.WaitUntilTunnelStable"/>) and then goes out only
 /// through the local SOCKS5 listener (<c>127.0.0.1:<see cref="Config.ProxyPort"/></c>).
 /// There is deliberately no direct fallback: when Tor never comes up the
 /// request simply does not happen (the install counter retries on the next
@@ -54,6 +56,71 @@ internal static class TorGate
             Thread.Sleep(PollInterval);
         }
         return true;
+    }
+
+    /// <summary>
+    /// How long the tunnel gets to settle after it is confirmed usable before
+    /// any request (update check or statistic counter) goes out.
+    /// </summary>
+    private static readonly TimeSpan TunnelSettleDelay = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Polls until the tunnel is <em>confirmed</em> usable -- connected and
+    /// <see cref="VpnState.ExitConfirmed"/> set, i.e. the exit locator has
+    /// actually carried traffic through it -- and then waits a further
+    /// <see cref="TunnelSettleDelay"/> before returning true.
+    ///
+    /// Bare "connected" is not enough in TUN mode: the moment the tunnel is
+    /// created the SOCKS listener may still be warming its first circuit, so
+    /// a request fired at connect time rides a half-built circuit and dies
+    /// with a transient error that swallows the update banner / loses the
+    /// counter hit. Waiting for the confirmed exit plus a settle minute
+    /// means every request goes out over an already-proven circuit.
+    ///
+    /// If the tunnel is connected but never gets confirmed within
+    /// <see cref="WaitTimeout"/> (the locator could not resolve a country
+    /// even though traffic flows), the caller proceeds on the connected
+    /// state alone rather than never checking at all; the settle minute is
+    /// then counted from the connection, which has had the whole wait to
+    /// stabilise. Returns false only when there is no live connection, or it
+    /// drops during the settle.
+    /// </summary>
+    public static bool WaitUntilTunnelStable()
+    {
+        var deadline = DateTime.UtcNow + WaitTimeout;
+        var confirmedAt = default(DateTime?);
+        while (true)
+        {
+            if (!IsConnected)
+            {
+                if (confirmedAt != null)
+                {
+                    // Dropped while settling: the check must not go out over a
+                    // half-dead tunnel.
+                    return false;
+                }
+                if (DateTime.UtcNow >= deadline) return false;
+            }
+            else if (confirmedAt == null && AppState.State.ExitConfirmed)
+            {
+                confirmedAt = DateTime.UtcNow;
+            }
+
+            if (confirmedAt != null &&
+                DateTime.UtcNow >= confirmedAt.Value + TunnelSettleDelay)
+            {
+                return true;
+            }
+
+            // Fallback: connected the whole time but the exit never confirmed.
+            // By now the tunnel has had <see cref="WaitTimeout"/> to settle.
+            if (confirmedAt == null && IsConnected && DateTime.UtcNow >= deadline)
+            {
+                return true;
+            }
+
+            Thread.Sleep(PollInterval);
+        }
     }
 
     /// <summary>An HTTP client whose only route out is the local Tor SOCKS5 listener.</summary>
@@ -115,10 +182,12 @@ internal static class StatBeacon
                 if (attempt > 1) Thread.Sleep(BackoffMs(attempt));
                 // Fail closed: no Tor, no request -- never a direct one. The
                 // first attempt of a connect counter runs before the tunnel
-                // is up, so this waits for it (bounded, see TorGate).
-                if (!TorGate.WaitUntilConnected())
+                // is up, so this waits for it (bounded, see TorGate), and an
+                // extra minute after the tunnel is confirmed, so it never
+                // rides the half-built first circuit.
+                if (!TorGate.WaitUntilTunnelStable())
                 {
-                    AppLog.W(TAG, $"{name} skipped: Tor not connected");
+                    AppLog.W(TAG, $"{name} skipped: tunnel not stable");
                     return false;
                 }
                 if (TryOnce(name, url, userAgent)) return true;

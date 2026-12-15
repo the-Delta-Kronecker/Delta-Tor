@@ -42,11 +42,14 @@ public static class ReleaseChecker
 
     public static bool Check()
     {
-        // Only ever after Tor is up, and only through Tor (see TorGate):
-        // the update check must not be the one direct request this app makes.
-        if (!TorGate.WaitUntilConnected())
+        // Only ever after the tunnel is confirmed stable, and only through
+        // Tor (see TorGate): the update check must not be the one direct
+        // request this app makes, and in TUN mode a bare just-created tunnel
+        // is not yet usable -- its first circuit is still warming, so a check
+        // fired at connect time dies transiently and the banner never shows.
+        if (!TorGate.WaitUntilTunnelStable())
         {
-            AppLog.W(TAG, "Update check skipped: Tor not connected");
+            AppLog.W(TAG, "Update check skipped: tunnel not stable");
             AppState.UpdateRelease(r => r with { Checking = false });
             return false;
         }
