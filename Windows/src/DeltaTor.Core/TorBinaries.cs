@@ -5,7 +5,7 @@ namespace DeltaTor.Core;
 ///
 /// The bundle is fetched (never committed) by Windows/fetch-binaries.ps1:
 /// the pinned official Tor Expert Bundle provides the layout and
-/// lyrebird.exe, and the AhmadGolbooee/tor fork build overlays
+/// lyrebird.exe, and the SO0SIS/tor fork build overlays
 /// tor/tor.exe (with its own DLLs) and the data/geoip pair.
 /// Resolution order:
 ///   1. the DELTATOR_BUNDLE environment variable (explicit override)

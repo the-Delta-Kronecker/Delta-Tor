@@ -44,7 +44,7 @@ No account, no registration, no setup: install, tap the ring, you are on Tor.
 
 ### A faster Tor core
 
-The bundled Tor is the [AhmadGolbooee/tor](https://github.com/AhmadGolbooee/tor) fork,
+The bundled Tor is the [SO0SIS/tor](https://github.com/SO0SIS/tor) fork,
 built for speed rather than parity with stock defaults:
 
 - **Conflux multi-path streams** — traffic flows over linked multi-leg circuits; the fork
@@ -291,7 +291,7 @@ connect that keeps failing and restarting.
 
 ### The Tor fork
 
-The core is built from [AhmadGolbooee/tor](https://github.com/AhmadGolbooee/tor).
+The core is built from [SO0SIS/tor](https://github.com/SO0SIS/tor).
 Beyond stock Tor it carries the Conflux management surface — `ConfluxEnabled`,
 `ConfluxClientUX`, `ConfluxNumSets`, `ConfluxNumLinkedSets`, `ConfluxNumLegs`,
 `ConfluxSetSelection`, `ConfluxSetRttPct` as real torrc options — which the shipped
@@ -335,7 +335,7 @@ fail.
 ### What is inside the apps
 
 On Android, `libtor` is the fork core fetched at build time per ABI from the
-[AhmadGolbooee/tor](https://github.com/AhmadGolbooee/tor) releases and verified against
+[SO0SIS/tor](https://github.com/SO0SIS/tor) releases and verified against
 the digest the release publishes (`Android/fetch-tor.sh`). The fork packages a *shared
 library* named `libtor.so` (no entry point) alongside the runnable `tor` program; the app
 execs the file `nativeLibraryDir/libtor.so` directly, so the script installs the runnable
