@@ -49,8 +49,8 @@ object FirstRunWarmup {
      * thing more slowly.
      */
     private val PLAN = listOf(
-        ParallelTorManager.TRANSPORT_WEBTUNNEL,
-        ParallelTorManager.TRANSPORT_WEBTUNNEL,
+        ParallelTorManager.TRANSPORT_COMBINED,
+        ParallelTorManager.TRANSPORT_COMBINED,
         ParallelTorManager.TRANSPORT_COMBINED
     )
 
