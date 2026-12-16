@@ -84,6 +84,9 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ModalBottomSheetState
+import androidx.compose.material3.ModalBottomSheetValue
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -2503,105 +2506,99 @@ private fun RingButton(
 
 // ---- bottom panel -----------------------------------------------------------
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TransportSheet(
     transportMode: String,
     onSelect: (String) -> Unit,
     onClose: () -> Unit
 ) {
-    val scope = rememberCoroutineScope()
-
-    ModalBottomSheet(
-        onDismissRequest = onClose,
-        containerColor = Color(0xFF14171F)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, bottom = 24.dp)
     ) {
-        Column(
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "TRANSPORT",
+                    style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.6.sp),
+                    color = DeltaTor.Text
+                )
+                Text(
+                    "Pick how Tor connects. Auto tries transports one by one.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DeltaTor.Muted
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        val modes = listOf(
+            ParallelTorManager.TRANSPORT_AUTO to "Auto",
+            ParallelTorManager.TRANSPORT_COMBINED to "Combined-Bridge",
+            ParallelTorManager.TRANSPORT_FRESH to "Fresh",
+            ParallelTorManager.TRANSPORT_VANILLA to "Vanilla",
+            ParallelTorManager.TRANSPORT_OBFS4 to "obfs4",
+            ParallelTorManager.TRANSPORT_WEBTUNNEL to "WebTunnel",
+            ParallelTorManager.TRANSPORT_SNOWFLAKE to "Snowflake",
+            ParallelTorManager.TRANSPORT_MEEK_LITE to "Meek Lite",
+            ParallelTorManager.TRANSPORT_DNSTT to "dnstt",
+            ParallelTorManager.TRANSPORT_DIRECT to "Direct",
+            ParallelTorManager.TRANSPORT_CUSTOM to "Custom"
+        )
+
+        LazyColumn(
             Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp)
+                .height(380.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "TRANSPORT",
-                        style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.6.sp),
-                        color = DeltaTor.Text
-                    )
-                    Text(
-                        "Pick how Tor connects. Auto tries transports one by one.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = DeltaTor.Muted
-                    )
-                }
-            }
+            items(modes) { (value, label) ->
+                val selected = value == transportMode
+                val isFirst = value == modes.first().first
+                val isLast = value == modes.last().first
 
-            Spacer(Modifier.height(10.dp))
-
-            val modes = listOf(
-                ParallelTorManager.TRANSPORT_AUTO to "Auto",
-                ParallelTorManager.TRANSPORT_COMBINED to "Combined-Bridge",
-                ParallelTorManager.TRANSPORT_FRESH to "Fresh",
-                ParallelTorManager.TRANSPORT_VANILLA to "Vanilla",
-                ParallelTorManager.TRANSPORT_OBFS4 to "obfs4",
-                ParallelTorManager.TRANSPORT_WEBTUNNEL to "WebTunnel",
-                ParallelTorManager.TRANSPORT_SNOWFLAKE to "Snowflake",
-                ParallelTorManager.TRANSPORT_MEEK_LITE to "Meek Lite",
-                ParallelTorManager.TRANSPORT_DNSTT to "dnstt",
-                ParallelTorManager.TRANSPORT_DIRECT to "Direct",
-                ParallelTorManager.TRANSPORT_CUSTOM to "Custom"
-            )
-
-            LazyColumn(
-                Modifier
-                    .fillMaxWidth()
-                    .height(380.dp)
-            ) {
-                items(modes) { (value, label) ->
-                    val selected = value == transportMode
-                    val isFirst = value == modes.first().first
-                    val isLast = value == modes.last().first
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(if (isFirst) 12.dp else 0.dp, if (isFirst) 12.dp else 0.dp, if (isLast) 12.dp else 0.dp, if (isLast) 12.dp else 0.dp))
-                            .background(if (selected) DeltaTor.Accent.copy(alpha = 0.18f) else DeltaTor.Surface)
-                            .border(
-                                if (selected) 1.dp else 0.dp,
-                                if (selected) DeltaTor.Accent else Color.Transparent,
-                                RoundedCornerShape(if (isFirst) 12.dp else 0.dp, if (isFirst) 12.dp else 0.dp, if (isLast) 12.dp else 0.dp, if (isLast) 12.dp else 0.dp)
-                            )
-                            .clickable {
-                                onSelect(value)
-                                onClose()
-                            }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            label,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                            ),
-                            color = if (selected) DeltaTor.AccentLight else DeltaTor.Text,
-                            modifier = Modifier.weight(1f)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(if (isFirst) 12.dp else 0.dp, if (isFirst) 12.dp else 0.dp, if (isLast) 12.dp else 0.dp, if (isLast) 12.dp else 0.dp))
+                        .background(if (selected) DeltaTor.Accent.copy(alpha = 0.18f) else DeltaTor.Surface)
+                        .border(
+                            if (selected) 1.dp else 0.dp,
+                            if (selected) DeltaTor.Accent else Color.Transparent,
+                            RoundedCornerShape(if (isFirst) 12.dp else 0.dp, if (isFirst) 12.dp else 0.dp, if (isLast) 12.dp else 0.dp, if (isLast) 12.dp else 0.dp)
                         )
-                        if (selected) {
-                            Box(
-                                Modifier.size(20.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    "\u2713",
-                                    fontSize = 14.sp,
-                                    color = DeltaTor.AccentLight
-                                )
-                            }
+                        .clickable {
+                            onSelect(value)
+                            onClose()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                        ),
+                        color = if (selected) DeltaTor.AccentLight else DeltaTor.Text,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (selected) {
+                        Box(
+                            Modifier.size(20.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "\u2713",
+                                fontSize = 14.sp,
+                                color = DeltaTor.AccentLight
+                            )
                         }
                     }
-                    if (!isLast) {
-                        DividerLine()
-                    }
+                }
+                if (!isLast) {
+                    DividerLine()
                 }
             }
         }
@@ -2724,28 +2721,15 @@ private fun BottomPanel(
         // TRANSPORT button — opens a sheet to pick the connection type.
         // Placed last in the panel so it is always reachable without scrolling.
         val transportMode = Config.transportMode
+        val sheetState = rememberModalBottomSheetState(
+            initialValue = ModalBottomSheetValue.Hidden,
+            confirmStateChange = { it == ModalBottomSheetValue.Hidden }
+        )
+        val scope = rememberCoroutineScope()
+        val openSheet = {
+            scope.launch { sheetState.show() }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val sheetState = rememberModalBottomSheetState(
-                initialValue = ModalBottomSheetValue.Hidden,
-                confirmStateChange = { it == ModalBottomSheetValue.Hidden }
-            )
-            val scope = rememberCoroutineScope()
-            val openSheet = {
-                scope.launch { sheetState.show() }
-            }
-            ModalBottomSheet(
-                sheetState = sheetState,
-                containerColor = Color(0xFF14171F)
-            ) {
-                TransportSheet(
-                    transportMode = transportMode,
-                    onSelect = { mode ->
-                        Config.transportMode = mode
-                        AppState.setMode(mode)
-                    },
-                    onClose = { sheetState.hide() }
-                )
-            }
             GradientPill(
                 modifier = Modifier
                     .fillMaxWidth()
