@@ -2682,7 +2682,6 @@ private fun BottomPanel(
                 label = "SPEED",
                 value = if (state.connected) "${formatBytes(speedSum.toLong())}/s" else "--",
                 accent = DeltaTor.Accent,
-                up = true,
                 modifier = Modifier.weight(1f)
             )
             val totalBytes = state.rxBytes + state.txBytes
@@ -2690,7 +2689,6 @@ private fun BottomPanel(
                 label = "TOTAL",
                 value = formatBytes(totalBytes),
                 accent = DeltaTor.Green,
-                up = false,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -2743,7 +2741,7 @@ private fun BottomPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(40.dp),
-                label = "TRANSPORT",
+                label = "TRANSPORT: $transportMode",
                 filled = true,
                 enabled = true,
                 labelSize = 13.sp,
@@ -3135,7 +3133,7 @@ private fun GradientPill(
 }
 
 @Composable
-private fun StatCard(label: String, value: String, accent: Color, up: Boolean, modifier: Modifier = Modifier) {
+private fun StatCard(label: String, value: String, accent: Color, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(14.dp)
     Column(
         modifier = modifier
@@ -3148,7 +3146,8 @@ private fun StatCard(label: String, value: String, accent: Color, up: Boolean, m
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ArrowIcon(accent = accent, up = up, iconSize = 15.dp)
+            ArrowIcon(accent = accent, up = true, iconSize = 15.dp)
+            ArrowIcon(accent = accent, up = false, iconSize = 15.dp)
             Spacer(Modifier.width(7.dp))
             Text(
                 label,
