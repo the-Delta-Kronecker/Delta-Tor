@@ -39,18 +39,19 @@ object FirstRunWarmup {
     const val ROUNDS = 6
 
     /**
-     * The transports every round races, side by side.
+     * The transports every round races, side by side, in this order.
      *
-     * Three combined runners with different shuffles of the combined list, all
-     * starting together -- the check is measuring which paths work right now, and a
-     * stagger would spend its ten-second windows proving the same thing more slowly.
-     * Each combined pool banks whatever it proves, so the user's first real connect
-     * starts from bridges that already got through on this network.
+     * Two webtunnel runners and one obfs4: webtunnel is the one that gets through
+     * most reliably here, so it gets two goes with different shuffles of its list
+     * at once, and obfs4 is the fallback that covers the network where webtunnel is
+     * blocked. All three start together -- the check is measuring which paths work
+     * right now, and a stagger would spend its ten-second windows proving the same
+     * thing more slowly.
      */
     private val PLAN = listOf(
-        ParallelTorManager.TRANSPORT_COMBINED,
-        ParallelTorManager.TRANSPORT_COMBINED,
-        ParallelTorManager.TRANSPORT_COMBINED
+        ParallelTorManager.TRANSPORT_WEBTUNNEL,
+        ParallelTorManager.TRANSPORT_WEBTUNNEL,
+        ParallelTorManager.TRANSPORT_OBFS4
     )
 
     /**
