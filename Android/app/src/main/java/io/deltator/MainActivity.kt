@@ -84,9 +84,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ModalBottomSheetState
-import androidx.compose.material3.ModalBottomSheetValue
-import androidx.compose.material3.rememberModalBottomSheetState
+
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -2721,13 +2719,23 @@ private fun BottomPanel(
         // TRANSPORT button — opens a sheet to pick the connection type.
         // Placed last in the panel so it is always reachable without scrolling.
         val transportMode = Config.transportMode
-        val sheetState = rememberModalBottomSheetState(
-            initialValue = ModalBottomSheetValue.Hidden,
-            confirmStateChange = { it == ModalBottomSheetValue.Hidden }
-        )
+        var sheetVisible by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
-        val openSheet = {
-            scope.launch { sheetState.show() }
+        val openSheet = { sheetVisible = true }
+        if (sheetVisible) {
+            ModalBottomSheet(
+                onDismissRequest = { sheetVisible = false },
+                containerColor = Color(0xFF14171F)
+            ) {
+                TransportSheet(
+                    transportMode = transportMode,
+                    onSelect = { mode ->
+                        Config.transportMode = mode
+                        AppState.setMode(mode)
+                    },
+                    onClose = { sheetVisible = false }
+                )
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GradientPill(
