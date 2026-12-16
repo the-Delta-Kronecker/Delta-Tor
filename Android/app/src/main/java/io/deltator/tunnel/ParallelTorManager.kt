@@ -425,6 +425,7 @@ object ParallelTorManager {
         // overrides the mode entirely: the lists fetched are exactly the distinct
         // transports it names.
         val needed = when {
+            mode == TRANSPORT_COMBINED -> COMBINED_SOURCES.toSet()
             plan != null -> plan.filter { it in BRIDGE_SOURCES }.toSet()
             mode == TRANSPORT_AUTO -> autoNames.toSet()
             mode == TRANSPORT_DIRECT -> emptySet()
