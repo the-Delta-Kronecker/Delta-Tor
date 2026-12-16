@@ -166,15 +166,14 @@ object Config {
     /**
      * Which transport a fresh install connects with.
      *
-     * Auto. Its transports start staggered rather than all at once (see
-     * ParallelTorManager), so the first one gets the network to itself for ten
-     * seconds before the next joins -- which is what makes auto work on a network
-     * where several bridges would otherwise compete and none of them settles.
+     * Combined-Bridge. It races all bridge types together and keeps the first
+     * one that reaches 100%, giving the best chance on censored networks
+     * without the ten-second stagger of Auto.
      *
      * Only the fallback moves. An install that already has a stored choice keeps
      * it, because nobody wants a preference they set silently rewritten.
      */
-    const val DEFAULT_TRANSPORT_MODE = "auto"
+    const val DEFAULT_TRANSPORT_MODE = "combined"
 
     var transportMode: String
         // "auto","vanilla","obfs4","webtunnel","snowflake","direct","custom"
