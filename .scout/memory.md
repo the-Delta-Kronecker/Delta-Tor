@@ -1,0 +1,2 @@
+## Pitfalls
+- Delta-Tor Android: FirstRunWarmup.kt PLAN=[webtunnel, webtunnel, obfs4] + transportMode=TRANSPORT_AUTO is the working first-run check state. Setting PLAN to TRANSPORT_COMBINED crashes the warmup (combined is not in BRIDGE_SOURCES, so AUTO mode fetches no bridges and empty-line runners die immediately). Do NOT rewrite this file's comments when changing other things — user reverted 5b7a087/9f1503e and demanded only minimal, requested changes with zero collateral edits.

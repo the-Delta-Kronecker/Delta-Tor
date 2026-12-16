@@ -300,15 +300,20 @@ public sealed partial class DrawerPanel
     private static readonly (string Value, string Label)[] TransportModes =
     {
         (ParallelTorManager.TransportAuto, "Auto"),
-        (ParallelTorManager.TransportFresh, "Fresh"),
         (ParallelTorManager.TransportCombined, "Combined-Bridge"),
+        (ParallelTorManager.TransportFresh, "Fresh"),
         (ParallelTorManager.TransportVanilla, "Vanilla"),
         (ParallelTorManager.TransportObfs4, "obfs4"),
         (ParallelTorManager.TransportWebtunnel, "WebTunnel"),
         (ParallelTorManager.TransportSnowflake, "Snowflake"),
+        (ParallelTorManager.TransportMeekLite, "Meek Lite"),
+        (ParallelTorManager.TransportDnstt, "dnstt"),
         (ParallelTorManager.TransportDirect, "Direct"),
         (ParallelTorManager.TransportCustom, "Custom")
     };
+
+    /// <summary>Full list including Meek Lite and dnstt for the bottom-sheet picker.</summary>
+    public static (string Value, string Label)[] GetTransportModes() => TransportModes;
 
     private void AddTransportCard(Flow flow)
     {

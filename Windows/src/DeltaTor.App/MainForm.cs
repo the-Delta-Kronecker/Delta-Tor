@@ -70,6 +70,7 @@ public sealed class MainForm : Form
     // BottomPanel's pills, one paint pass instead of two controls.
     private RectangleF _pillActionRect;
     private RectangleF _pillDisconnectRect;
+    private RectangleF _transportCardRect;
     private bool _pillsEnabled = true;
     private bool _proxyLive;
 
@@ -695,6 +696,12 @@ public sealed class MainForm : Form
             return;
         }
 
+        if (_transportCardRect.Width > 0 && _transportCardRect.Contains(e.Location))
+        {
+            OpenTransportSheet();
+            return;
+        }
+
         if (_ringRect.Contains(e.Location))
         {
             PrimaryAction();
@@ -709,7 +716,9 @@ public sealed class MainForm : Form
         var overPill = _pillsEnabled &&
             ((_pillActionRect.Width > 0 && _pillActionRect.Contains(e.Location)) ||
              (_pillDisconnectRect.Width > 0 && _pillDisconnectRect.Contains(e.Location)));
-        var want = overPill ? Cursors.Hand : Cursors.Default;
+        var overTransport = _transportCardRect.Width > 0 &&
+            _transportCardRect.Contains(e.Location);
+        var want = (overPill || overTransport) ? Cursors.Hand : Cursors.Default;
         if (Cursor != want) Cursor = want;
     }
 
@@ -1196,11 +1205,15 @@ public sealed class MainForm : Form
             DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold);
         using var valueBold = new Font(
             DeltaTorTheme.FontFamilyName, DeltaTorTheme.H2Pt, FontStyle.Bold);
+        using var bodyBold = new Font(
+            DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold);
         var labelLine = g.MeasureString("A", capBold).Height;
         var valueLine = g.MeasureString("A", valueBold).Height;
+        var bodyLine = g.MeasureString("A", bodyBold).Height;
 
         var infoH = 5f + labelLine + 2f + valueLine + 5f;
         var statH = 6f + Math.Max(13f, labelLine) + 3f + valueLine + 6f;
+        var transportH = 6f + Math.Max(13f, labelLine) + 3f + bodyLine + 6f;
         var busy = s.Connecting || s.Stopping;
         _proxyLive = s.SocksEndpoint.Length > 0;
 
@@ -1214,11 +1227,12 @@ public sealed class MainForm : Form
         // START VPN the engine would decline.
         var pillsVisible = s.Connected || s.TorRunning || s.Stopping;
         var pillsH = pillsVisible ? 34f + 6f : 0f;
-        var total = 4f + pillsH + statH + 6f + statH + 6f + infoH + 10f;
+        var total = 4f + pillsH + statH + 6f + statH + 6f + infoH + 9f + transportH + 4f;
         var y = ClientSize.Height - total + 4f;
 
         _pillActionRect = RectangleF.Empty;
         _pillDisconnectRect = RectangleF.Empty;
+        _transportCardRect = RectangleF.Empty;
         _pillsEnabled = !busy;
         if (pillsVisible)
         {
@@ -1239,6 +1253,13 @@ public sealed class MainForm : Form
             y += 34f + 6f;
         }
 
+        // Transport card (StatCard style): the current transport, its colour
+        // dot and a chevron. Clicking it opens the transport sheet.
+        // Placed last in the panel so it is always reachable without scrolling
+        // (MainActivity 2718).
+        _transportCardRect = new RectangleF(padX, y + infoH + 9f, rowW, transportH);
+        DrawTransportCard(g, _transportCardRect, Config.TransportMode, capBold, bodyBold);
+
         // Speed: live on the home screen itself, not only in a notification.
         // The proxy modes count bytes through Tor's own accounting, so they are
         // just as live as a tunnel connection — the gate is "a live data path
@@ -1249,9 +1270,9 @@ public sealed class MainForm : Form
         var totalDown = UiHelpers.FormatBytes(s.RxBytes);
         var totalUp = UiHelpers.FormatBytes(s.TxBytes);
         DrawStatCard(g, padX, y, statW, statH, "SPEED",
-            speedDown, speedUp, capBold, valueBold);
+            speedDown, speedUp, capBold, valueBold, DeltaTorTheme.Accent);
         DrawStatCard(g, padX + statW + 8f, y, statW, statH, "TOTAL",
-            totalDown, totalUp, capBold, valueBold);
+            totalDown, totalUp, capBold, valueBold, DeltaTorTheme.Green);
         y += statH + 6f;
 
         var uptime = live
@@ -1311,6 +1332,28 @@ public sealed class MainForm : Form
         }
     }
 
+    /// <summary>Open the transport mode sheet (matching Android's TransportSheet).
+    /// Uses the same Drop infrastructure as the drawer dropdowns.</summary>
+    private void OpenTransportSheet()
+    {
+        if (_modalChildOpen) return;
+        _modalChildOpen = true;
+        try
+        {
+            using var sheet = new TransportSheet { CurrentMode = Config.TransportMode };
+            if (sheet.ShowDialog(this) == DialogResult.OK && sheet.PickedMode.Length > 0)
+            {
+                Config.TransportMode = sheet.PickedMode;
+                AppState.SetMode(sheet.PickedMode);
+                RefreshFromState();
+            }
+        }
+        finally
+        {
+            _modalChildOpen = false;
+        }
+    }
+
     /// <summary>Kotlin substringAfter("://"): the endpoint without its scheme.</summary>
     private static string StripScheme(string endpoint)
     {
@@ -1318,11 +1361,12 @@ public sealed class MainForm : Form
         return idx >= 0 ? endpoint[(idx + 2)..] : endpoint;
     }
 
-    /// <summary>StatCard (MainActivity 1751): two arrow glyphs (down/up) + label
-    /// over a big value, SurfaceAlt→Surface tile with a Border hairline.</summary>
+    /// <summary>StatCard (MainActivity 3185): two arrow glyphs (up/down) on the left
+    /// + label over a big value, SurfaceAlt→Surface tile with a Border hairline.
+    /// Both arrows use the same accent color (Accent for SPEED, Green for TOTAL).</summary>
     private void DrawStatCard(
         Graphics g, float x, float y, float w, float h,
-        string label, string valueDown, string valueUp, Font capFont, Font valueFont)
+        string label, string valueDown, string valueUp, Font capFont, Font valueFont, Color accent)
     {
         var rect = new RectangleF(x, y, w, h);
         using (var path = DrawUtil.RoundedRect(rect, 11f))
@@ -1337,21 +1381,89 @@ public sealed class MainForm : Form
         var labelLine = g.MeasureString(label, capFont).Height;
         var rowH = Math.Max(13f, labelLine);
 
-        // Down arrow (green)
+        // Up arrow (accent) - left side
         Icons.Arrow(g, new RectangleF(x + 10f, y + 6f + (rowH - 13f) / 2f, 13f, 13f),
-            DeltaTorTheme.Green, false);
-        // Up arrow (accent)
-        Icons.Arrow(g, new RectangleF(x + w - 10f - 13f, y + 6f + (rowH - 13f) / 2f, 13f, 13f),
-            DeltaTorTheme.Accent, true);
+            accent, true);
+        // Down arrow (accent) - next to up arrow
+        Icons.Arrow(g, new RectangleF(x + 10f + 13f + 4f, y + 6f + (rowH - 13f) / 2f, 13f, 13f),
+            accent, false);
 
+        // Label starts after both arrows + spacing
+        var arrowsWidth = 13f + 4f + 13f; // up + gap + down
         using (var brush = new SolidBrush(DeltaTorTheme.Muted))
             DrawUtil.DrawSpaced(g, label, capFont, brush,
-                x + 10f + 13f + 6f, y + 6f + (rowH - labelLine) / 2f,
-                w - 10f * 2f - 19f - 13f - 6f, 1.2f);
+                x + 10f + arrowsWidth + 7f, y + 6f + (rowH - labelLine) / 2f,
+                w - 10f * 2f - arrowsWidth - 7f - 6f, 1.2f);
         using (var brush = new SolidBrush(DeltaTorTheme.Text))
             DrawUtil.DrawSpaced(g, valueDown + "  " + valueUp, valueFont, brush,
                 x + 10f, y + 6f + rowH + 3f, w - 20f, 0.4f);
     }
+
+    /// <summary>Transport card (MainActivity 2739): StatCard style with coloured
+    /// dot, label "Transport: WebTunnel ▼", SurfaceAlt→Surface gradient, Border hairline.
+    /// Clicking opens the transport dropdown (reusing the Drawer's list).</summary>
+    private void DrawTransportCard(Graphics g, RectangleF rect, string transportMode, Font capFont, Font bodyFont)
+    {
+        using (var path = DrawUtil.RoundedRect(rect, 14f))
+        {
+            using (var brush = new System.Drawing.Drawing2D.LinearGradientBrush(
+                rect, DeltaTorTheme.SurfaceAlt, DeltaTorTheme.Surface, 90f))
+                g.FillPath(brush, path);
+            using var pen = new Pen(DeltaTorTheme.Border);
+            g.DrawPath(pen, path);
+        }
+
+        var labelLine = g.MeasureString("A", capFont).Height;
+        var rowH = Math.Max(13f, labelLine);
+
+        // Coloured dot (7dp in Android)
+        var dotColor = GetTransportDotColor(transportMode);
+        var dotX = rect.X + 12f;
+        var dotY = rect.Y + (rect.Height - 7f) / 2f;
+        using (var dotPath = DrawUtil.RoundedRect(new RectangleF(dotX, dotY, 7f, 7f), 3.5f))
+        using (var dotBrush = new SolidBrush(dotColor))
+            g.FillPath(dotBrush, dotPath);
+
+        // Label: "Transport: WebTunnel ▼"
+        var displayName = GetTransportDisplayName(transportMode);
+        var label = $"Transport: {displayName} ▼";
+        var labelX = dotX + 7f + 8f;
+        using (var brush = new SolidBrush(DeltaTorTheme.Text))
+            DrawUtil.DrawSpaced(g, label, bodyFont, brush,
+                labelX, rect.Y + (rect.Height - labelLine) / 2f, rect.Width - labelX - 12f, 1.2f);
+    }
+
+    private static string GetTransportDisplayName(string mode) => mode switch
+    {
+        ParallelTorManager.TransportAuto => "Auto",
+        ParallelTorManager.TransportCombined => "Combined",
+        ParallelTorManager.TransportFresh => "Fresh",
+        ParallelTorManager.TransportVanilla => "Vanilla",
+        ParallelTorManager.TransportObfs4 => "obfs4",
+        ParallelTorManager.TransportWebtunnel => "WebTunnel",
+        ParallelTorManager.TransportSnowflake => "Snowflake",
+        ParallelTorManager.TransportMeekLite => "Meek Lite",
+        ParallelTorManager.TransportDnstt => "dnstt",
+        ParallelTorManager.TransportDirect => "Direct",
+        ParallelTorManager.TransportCustom => "Custom",
+        _ => mode
+    };
+
+    private static Color GetTransportDotColor(string mode) => mode switch
+    {
+        ParallelTorManager.TransportAuto => DeltaTorTheme.Accent,
+        ParallelTorManager.TransportCombined => DeltaTorTheme.Amber,
+        ParallelTorManager.TransportFresh => DeltaTorTheme.Green,
+        ParallelTorManager.TransportVanilla => DeltaTorTheme.Accent,
+        ParallelTorManager.TransportObfs4 => DeltaTorTheme.Green,
+        ParallelTorManager.TransportWebtunnel => DeltaTorTheme.Amber,
+        ParallelTorManager.TransportSnowflake => DeltaTorTheme.AccentSoft,
+        ParallelTorManager.TransportMeekLite => DeltaTorTheme.Amber,
+        ParallelTorManager.TransportDnstt => DeltaTorTheme.Green,
+        ParallelTorManager.TransportDirect => DeltaTorTheme.Muted,
+        ParallelTorManager.TransportCustom => DeltaTorTheme.Red,
+        _ => DeltaTorTheme.Accent
+    };
 
     /// <summary>InfoPill (MainActivity 1797): label over value on a Surface
     /// tile with a BorderLight hairline.</summary>

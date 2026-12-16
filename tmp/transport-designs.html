@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Transport Button — DeltaTor Design Options</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #12141C; /* Bg */
+    color: #F5F7FC; /* Text */
+    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+    padding: 32px 24px;
+    line-height: 1.4;
+  }
+  .container { max-width: 480px; margin: 0 auto; }
+  .design { margin-bottom: 24px; }
+  .design h2 { font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: #78829B; margin-bottom: 8px; font-weight: 600; }
+  .desc { font-size: 0.7rem; color: #78829B; margin-bottom: 12px; }
+
+  /* Tokens from DeltaTorTheme.kt */
+  :root {
+    --bg: #12141C;
+    --surface: #1A1D26;
+    --surfacealt: #232732;
+    --border: #2D3241;
+    --borderlight: #3C4252;
+    --text: #F5F7FC;
+    --muted: #78829B;
+    --accent: #8A5CF6;
+    --accentlight: #B79CFF;
+    --green: #34D399;
+    --amber: #F5B23C;
+    --red: #EF5C70;
+  }
+
+  /* ===== DESIGN 1: InfoPill style ===== */
+  .pill1 {
+    display: flex; align-items: center; justify-content: center;
+    width: 100%; height: 40px;
+    background: #1A1D26; border: 1px solid #3C4252;
+    border-radius: 20px;
+    font-size: 13px; letter-spacing: 0.075em; font-weight: 700;
+    color: #F5F7FC;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .pill1:hover { border-color: #8A5CF6; background: #232732; }
+  .pill1:active { transform: scale(0.98); }
+
+  /* ===== DESIGN 2: StatCard style ===== */
+  .pill2 {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    width: 100%; height: 40px;
+    background: linear-gradient(180deg, #232732, #1A1D26);
+    border: 1px solid #2D3241;
+    border-radius: 14px;
+    cursor: pointer;
+  }
+  .pill2 .dot { width: 8px; height: 8px; border-radius: 50%; background: #F5B23C; flex-shrink: 0; }
+  .pill2 .label { font-size: 13px; letter-spacing: 0.075em; font-weight: 700; color: #F5F7FC; }
+  .pill2:hover { border-color: #3C4252; }
+  .pill2:active { transform: scale(0.98); }
+
+  /* ===== DESIGN 3: Minimal text ===== */
+  .pill3 {
+    display: flex; align-items: center; justify-content: flex-end;
+    width: 100%; height: 40px;
+    padding-right: 4px;
+    cursor: pointer;
+  }
+  .pill3 .txt { font-size: 14px; font-weight: 500; letter-spacing: 0.02em; color: #8A5CF6; }
+  .pill3:hover .txt { text-decoration: underline; }
+  .pill3:active .txt { opacity: 0.8; }
+
+  /* ===== DESIGN 4: Compact chip (mode only) ===== */
+  .pill4 {
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    width: 140px; height: 36px;
+    background: #1A1D26; border: 1px solid #3C4252;
+    border-radius: 18px;
+    font-size: 12px; letter-spacing: 0.05em; font-weight: 700;
+    color: #F5F7FC;
+    cursor: pointer;
+    margin-left: auto; /* right align like current */
+  }
+  .pill4:hover { border-color: #8A5CF6; }
+  .pill4 .chev { font-size: 10px; color: #78829B; }
+
+  /* ===== DESIGN 5: Split (label | mode) ===== */
+  .pill5 { display: flex; gap: 8px; width: 100%; cursor: pointer; }
+  .pill5-left {
+    flex: 1; height: 40px; display: flex; align-items: center; justify-content: center;
+    background: #232732; border: 1px solid #3C4252; border-radius: 20px;
+    font-size: 11px; letter-spacing: 0.075em; font-weight: 700; color: #78829B; text-transform: uppercase;
+  }
+  .pill5-right {
+    width: 140px; height: 40px; display: flex; align-items: center; justify-content: center; gap: 6px;
+    background: #1A1D26; border: 1px solid #3C4252; border-radius: 20px;
+    font-size: 12px; letter-spacing: 0.05em; font-weight: 700; color: #F5F7FC;
+  }
+  .pill5:hover .pill5-left { border-color: #3C4252; }
+  .pill5:hover .pill5-right { border-color: #8A5CF6; }
+  .pill5 .chev { font-size: 10px; color: #78829B; }
+
+  /* ===== DESIGN 6: Ghost pill (outline only) ===== */
+  .pill6 {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    width: 100%; height: 40px;
+    background: transparent; border: 1px solid #3C4252;
+    border-radius: 20px;
+    font-size: 13px; letter-spacing: 0.075em; font-weight: 700;
+    color: #78829B; text-transform: uppercase;
+    cursor: pointer;
+  }
+  .pill6 .mode { color: #F5F7FC; font-weight: 700; text-transform: capitalize; }
+  .pill6 .chev { font-size: 10px; color: #78829B; }
+  .pill6:hover { border-color: #8A5CF6; color: #8A5CF6; }
+  .pill6:hover .mode { color: #F5F7FC; }
+
+</style>
+</head>
+<body>
+<div class="container">
+  <h1 style="font-size:1rem;letter-spacing:.05em;margin-bottom:8px;color:#B79CFF">Transport Button — Design Options</h1>
+  <p style="font-size:.8rem;color:#78829B;margin-bottom:24px">App colors: Surface #1A1D26, BorderLight #3C4252, Accent #8A5CF6, Amber #F5B23C</p>
+
+  <div class="design">
+    <h2>1 — InfoPill style (Surface + BorderLight)</h2>
+    <p class="desc">Matches InfoPill: surface bg, border, simple text.</p>
+    <div class="pill1">TRANSPORT: webtunnel ▼</div>
+  </div>
+
+  <div class="design">
+    <h2>2 — StatCard style (gradient surface + dot)</h2>
+    <p class="desc">Vertical gradient SurfaceAlt→Surface, border, colored dot per mode.</p>
+    <div class="pill2"><span class="dot"></span><span class="label">TRANSPORT: webtunnel ▼</span></div>
+  </div>
+
+  <div class="design">
+    <h2>3 — Minimal text only</h2>
+    <p class="desc">No bg, no border — just "Transport: WebTunnel ▼" in accent, right-aligned.</p>
+    <div class="pill3"><span class="txt">Transport: WebTunnel ▼</span></div>
+  </div>
+
+  <div class="design">
+    <h2>4 — Compact mode chip (right-aligned)</h2>
+    <p class="desc">Fixed 140px, only mode name + chevron. Less dominant.</p>
+    <div class="pill4"><span>WebTunnel</span><span class="chev">▼</span></div>
+  </div>
+
+  <div class="design">
+    <h2>5 — Split pill (label | mode)</h2>
+    <p class="desc">Left fixed "TRANSPORT" label, right dynamic mode chip.</p>
+    <div class="pill5">
+      <div class="pill5-left">TRANSPORT</div>
+      <div class="pill5-right"><span>WebTunnel</span><span class="chev">▼</span></div>
+    </div>
+  </div>
+
+  <div class="design">
+    <h2>6 — Ghost outline pill</h2>
+    <p class="desc">Transparent bg, BorderLight outline, mode name highlighted.</p>
+    <div class="pill6"><span>TRANSPORT:</span><span class="mode">WebTunnel</span><span class="chev">▼</span></div>
+  </div>
+
+</div>
+</body>
+</html>

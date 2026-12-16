@@ -23,7 +23,7 @@ public static class Config
     /// Not auto (snowflake usually contributes nothing at start), not a single
     /// list (betting the first connect on one transport).
     /// </summary>
-    public const string DefaultTransportMode = "auto";
+    public const string DefaultTransportMode = "combined";
 
     /// <summary>
     /// Which transports take part in auto mode, and in which order. The memory
