@@ -39,13 +39,12 @@ object FirstRunWarmup {
     const val ROUNDS = 6
 
     /**
-     * The transports every round races, side by side.
+     * The transports every round races, side by side, in this order.
      *
-     * Three combined runners with different shuffles of the combined list, all
-     * starting together -- the check is measuring which paths work right now, and a
-     * stagger would spend its ten-second windows proving the same thing more slowly.
-     * Each combined pool banks whatever it proves, so the user's first real connect
-     * starts from bridges that already got through on this network.
+     * Three combined runners: each gets a go with a different shuffle of the
+     * combined list at once -- the check is measuring which paths work right now,
+     * and a stagger would spend its ten-second windows proving the same thing more
+     * slowly.
      */
     private val PLAN = listOf(
         ParallelTorManager.TRANSPORT_COMBINED,
@@ -158,12 +157,9 @@ object FirstRunWarmup {
                     context = context,
                     basePort = basePort,
                     sessionId = sessionId,
-                    transportMode = ParallelTorManager.TRANSPORT_AUTO,
+                    transportMode = ParallelTorManager.TRANSPORT_COMBINED,
                     customBridges = "",
                     autoTransports = PLAN,
-                    // The check races the plan itself and nothing else: the memory
-                    // twins are what the real connect uses, and each round already
-                    // banks whatever it proves into the pools.
                     runMemory = false,
                     plan = PLAN
                 ) { snapshot ->
