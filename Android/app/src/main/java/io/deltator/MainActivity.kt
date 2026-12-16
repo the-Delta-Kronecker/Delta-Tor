@@ -2736,17 +2736,66 @@ private fun BottomPanel(
                 )
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GradientPill(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(40.dp),
-                label = "TRANSPORT: $transportMode",
-                filled = true,
-                enabled = true,
-                labelSize = 13.sp,
-                onClick = openSheet
-            )
+        // Transport button — StatCard style: surface gradient, border, colored dot
+        val transportLabel = when (transportMode) {
+            ParallelTorManager.TRANSPORT_AUTO -> "Auto"
+            ParallelTorManager.TRANSPORT_COMBINED -> "Combined"
+            ParallelTorManager.TRANSPORT_FRESH -> "Fresh"
+            ParallelTorManager.TRANSPORT_VANILLA -> "Vanilla"
+            ParallelTorManager.TRANSPORT_OBFS4 -> "obfs4"
+            ParallelTorManager.TRANSPORT_WEBTUNNEL -> "WebTunnel"
+            ParallelTorManager.TRANSPORT_SNOWFLAKE -> "Snowflake"
+            ParallelTorManager.TRANSPORT_MEEK_LITE -> "Meek Lite"
+            ParallelTorManager.TRANSPORT_DNSTT -> "dnstt"
+            ParallelTorManager.TRANSPORT_DIRECT -> "Direct"
+            ParallelTorManager.TRANSPORT_CUSTOM -> "Custom"
+            else -> transportMode
+        }
+        val transportDotColor = when (transportMode) {
+            ParallelTorManager.TRANSPORT_AUTO -> DeltaTor.Accent
+            ParallelTorManager.TRANSPORT_COMBINED -> DeltaTor.Amber
+            ParallelTorManager.TRANSPORT_FRESH -> DeltaTor.Green
+            ParallelTorManager.TRANSPORT_VANILLA -> DeltaTor.Accent
+            ParallelTorManager.TRANSPORT_OBFS4 -> DeltaTor.Green
+            ParallelTorManager.TRANSPORT_WEBTUNNEL -> DeltaTor.Amber
+            ParallelTorManager.TRANSPORT_SNOWFLAKE -> DeltaTor.AccentSoft
+            ParallelTorManager.TRANSPORT_MEEK_LITE -> DeltaTor.Amber
+            ParallelTorManager.TRANSPORT_DNSTT -> DeltaTor.Green
+            ParallelTorManager.TRANSPORT_DIRECT -> DeltaTor.Muted
+            ParallelTorManager.TRANSPORT_CUSTOM -> DeltaTor.Red
+            else -> DeltaTor.Accent
+        }
+        val shape = RoundedCornerShape(14.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(listOf(DeltaTor.SurfaceAlt, DeltaTor.Surface)),
+                    shape
+                )
+                .border(1.dp, DeltaTor.Border, shape)
+                .clickable(onClick = openSheet)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(transportDotColor)
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    "Transport: $transportLabel ▼",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        letterSpacing = 1.2.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = DeltaTor.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
