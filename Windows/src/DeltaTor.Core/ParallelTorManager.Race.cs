@@ -121,15 +121,17 @@ public static partial class ParallelTorManager
         // Only the lists this mode actually needs are resolved, which keeps a
         // direct connect from waiting on any download at all. An explicit plan
         // overrides the mode entirely.
-        HashSet<string> needed = plan != null
-            ? plan.Where(BRIDGE_SOURCES.ContainsKey).ToHashSet(StringComparer.Ordinal)
-            : mode switch
-        {
-            TransportAuto => autoNames.ToHashSet(StringComparer.Ordinal),
-            TransportDirect or TransportCustom => new HashSet<string>(StringComparer.Ordinal),
-            TransportCombined => CombinedSources.ToHashSet(StringComparer.Ordinal),
-            _ => new HashSet<string>(StringComparer.Ordinal) { mode }
-        };
+        HashSet<string> needed = mode == TransportCombined
+            ? CombinedSources.ToHashSet(StringComparer.Ordinal)
+            : plan != null
+                ? plan.Where(BRIDGE_SOURCES.ContainsKey).ToHashSet(StringComparer.Ordinal)
+                : mode switch
+                {
+                    TransportAuto => autoNames.ToHashSet(StringComparer.Ordinal),
+                    TransportDirect or TransportCustom => new HashSet<string>(StringComparer.Ordinal),
+                    TransportCombined => CombinedSources.ToHashSet(StringComparer.Ordinal),
+                    _ => new HashSet<string>(StringComparer.Ordinal) { mode }
+                };
         var fetched = mode == TransportCustom
             ? new Dictionary<string, string>(StringComparer.Ordinal)
                 { [TransportCustom] = string.Join("\n", customLines) }

@@ -1244,18 +1244,14 @@ public sealed class MainForm : Form
         // just as live as a tunnel connection — the gate is "a live data path
         // exists", not "a TUN adapter exists".
         var live = s.Connected || _proxyLive;
-        DrawStatCard(g, padX, y, statW, statH, "SPEED DOWN",
-            live ? UiHelpers.FormatBytes((long)s.RxSpeed) + "/s" : "--",
-            DeltaTorTheme.Green, false, capBold, valueBold);
-        DrawStatCard(g, padX + statW + 8f, y, statW, statH, "SPEED UP",
-            live ? UiHelpers.FormatBytes((long)s.TxSpeed) + "/s" : "--",
-            DeltaTorTheme.Accent, true, capBold, valueBold);
-        y += statH + 6f;
-
-        DrawStatCard(g, padX, y, statW, statH, "DOWNLOADED",
-            UiHelpers.FormatBytes(s.RxBytes), DeltaTorTheme.Green, false, capBold, valueBold);
-        DrawStatCard(g, padX + statW + 8f, y, statW, statH, "UPLOADED",
-            UiHelpers.FormatBytes(s.TxBytes), DeltaTorTheme.Accent, true, capBold, valueBold);
+        var speedDown = live ? UiHelpers.FormatBytes((long)s.RxSpeed) + "/s" : "--";
+        var speedUp = live ? UiHelpers.FormatBytes((long)s.TxSpeed) + "/s" : "--";
+        var totalDown = UiHelpers.FormatBytes(s.RxBytes);
+        var totalUp = UiHelpers.FormatBytes(s.TxBytes);
+        DrawStatCard(g, padX, y, statW, statH, "SPEED",
+            speedDown, speedUp, capBold, valueBold);
+        DrawStatCard(g, padX + statW + 8f, y, statW, statH, "TOTAL",
+            totalDown, totalUp, capBold, valueBold);
         y += statH + 6f;
 
         var uptime = live
@@ -1322,11 +1318,11 @@ public sealed class MainForm : Form
         return idx >= 0 ? endpoint[(idx + 2)..] : endpoint;
     }
 
-    /// <summary>StatCard (MainActivity 1751): arrow glyph + label over a big
-    /// value, SurfaceAlt→Surface tile with a Border hairline.</summary>
+    /// <summary>StatCard (MainActivity 1751): two arrow glyphs (down/up) + label
+    /// over a big value, SurfaceAlt→Surface tile with a Border hairline.</summary>
     private void DrawStatCard(
         Graphics g, float x, float y, float w, float h,
-        string label, string value, Color accent, bool up, Font capFont, Font valueFont)
+        string label, string valueDown, string valueUp, Font capFont, Font valueFont)
     {
         var rect = new RectangleF(x, y, w, h);
         using (var path = DrawUtil.RoundedRect(rect, 11f))
@@ -1340,14 +1336,20 @@ public sealed class MainForm : Form
 
         var labelLine = g.MeasureString(label, capFont).Height;
         var rowH = Math.Max(13f, labelLine);
+
+        // Down arrow (green)
         Icons.Arrow(g, new RectangleF(x + 10f, y + 6f + (rowH - 13f) / 2f, 13f, 13f),
-            accent, up);
+            DeltaTorTheme.Green, false);
+        // Up arrow (accent)
+        Icons.Arrow(g, new RectangleF(x + w - 10f - 13f, y + 6f + (rowH - 13f) / 2f, 13f, 13f),
+            DeltaTorTheme.Accent, true);
+
         using (var brush = new SolidBrush(DeltaTorTheme.Muted))
             DrawUtil.DrawSpaced(g, label, capFont, brush,
                 x + 10f + 13f + 6f, y + 6f + (rowH - labelLine) / 2f,
-                w - 10f * 2f - 19f, 1.2f);
+                w - 10f * 2f - 19f - 13f - 6f, 1.2f);
         using (var brush = new SolidBrush(DeltaTorTheme.Text))
-            DrawUtil.DrawSpaced(g, value, valueFont, brush,
+            DrawUtil.DrawSpaced(g, valueDown + "  " + valueUp, valueFont, brush,
                 x + 10f, y + 6f + rowH + 3f, w - 20f, 0.4f);
     }
 

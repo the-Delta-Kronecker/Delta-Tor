@@ -49,9 +49,9 @@ public static class FirstRunWarmup
     /// </summary>
     private static readonly IReadOnlyList<string> Plan = new[]
     {
-        ParallelTorManager.TransportWebtunnel,
-        ParallelTorManager.TransportWebtunnel,
-        ParallelTorManager.TransportObfs4
+        ParallelTorManager.TransportCombined,
+        ParallelTorManager.TransportCombined,
+        ParallelTorManager.TransportCombined
     };
 
     /// <summary>
@@ -177,7 +177,7 @@ public static class FirstRunWarmup
                 ParallelTorManager.Race(
                     basePort,
                     sessionId,
-                    ParallelTorManager.TransportAuto,
+                    ParallelTorManager.TransportCombined,
                     customBridges: "",
                     autoTransports: Plan,
                     // The check races the plan itself and nothing else: the memory

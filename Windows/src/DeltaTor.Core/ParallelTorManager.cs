@@ -30,6 +30,8 @@ public static partial class ParallelTorManager
     public const string TransportCombined = "combined";
     public const string TransportDirect = "direct";
     public const string TransportMemory = "memory";
+    public const string TransportMeekLite = "meek_lite";
+    public const string TransportDnstt = "dnstt";
 
     /// <summary>Selectable connect modes. <see cref="TransportMemory"/> is a runner, not a mode.</summary>
     public const string TransportAuto = "auto";
@@ -44,6 +46,8 @@ public static partial class ParallelTorManager
         TransportObfs4,
         TransportWebtunnel,
         TransportSnowflake,
+        TransportMeekLite,
+        TransportDnstt,
         TransportDirect,
         TransportCustom
     };
@@ -75,7 +79,9 @@ public static partial class ParallelTorManager
     {
         TransportVanilla,
         TransportObfs4,
-        TransportWebtunnel
+        TransportWebtunnel,
+        TransportMeekLite,
+        TransportDnstt
     };
 
     /// <summary>
@@ -164,7 +170,9 @@ public static partial class ParallelTorManager
                 $"{BridgeBaseUrl}/obfs4_ipv6_72h.txt",
                 $"{BridgeBaseUrl}/webtunnel_ipv6_72h.txt",
                 $"{BridgeBaseUrl}/vanilla_ipv6_72h.txt"
-            }
+            },
+            [TransportMeekLite] = new[] { $"{BridgeBaseUrl}/meek-azure.txt" },
+            [TransportDnstt] = new[] { $"{BridgeBaseUrl}/dnstt.txt" }
         };
 
     /// <summary>
@@ -195,7 +203,7 @@ public static partial class ParallelTorManager
     public const long PortFreePollMs = 250L;
 
     /// <summary>Runners take basePort+1 .. basePort+<see cref="MaxPortOffset"/>.</summary>
-    public const int MaxPortOffset = 15;
+    public const int MaxPortOffset = 39;
 
     /// <summary>
     /// How long auto waits on one step before dropping it.
@@ -279,7 +287,11 @@ public static partial class ParallelTorManager
             [TransportFresh] = basePort + 12,
             [MemoryNameFor(TransportFresh)] = basePort + 13,
             [TransportCombined] = basePort + 14,
-            [MemoryNameFor(TransportCombined)] = basePort + 15
+            [MemoryNameFor(TransportCombined)] = basePort + 15,
+            [TransportDnstt] = basePort + 16,
+            [MemoryNameFor(TransportDnstt)] = basePort + 17,
+            [TransportMeekLite] = basePort + 18,
+            [MemoryNameFor(TransportMeekLite)] = basePort + 19
         };
 
     /// <summary>

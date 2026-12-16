@@ -414,7 +414,7 @@ public sealed partial class DrawerPanel
         flow.Add(cardH + CardGap, (g, sy) =>
         {
             CardBg(g, CardMargin, sy, w - CardMargin * 2f, cardH);
-            DrawCardTitle(g, sy + titleTop, x, iw, "TRANSPORT",
+            DrawCardTitle(g, sy + titleTop, x, iw, "Transport",
                 null, default, null, top + titleTop);
 
             // CONNECT VIA dropdown (SettingsDropdown, MainActivity 3320).
