@@ -51,7 +51,7 @@ object FirstRunWarmup {
     private val PLAN = listOf(
         ParallelTorManager.TRANSPORT_WEBTUNNEL,
         ParallelTorManager.TRANSPORT_WEBTUNNEL,
-        ParallelTorManager.TRANSPORT_OBFS4
+        ParallelTorManager.TRANSPORT_COMBINED
     )
 
     /**
@@ -159,7 +159,7 @@ object FirstRunWarmup {
                     context = context,
                     basePort = basePort,
                     sessionId = sessionId,
-                    transportMode = ParallelTorManager.TRANSPORT_AUTO,
+                    transportMode = ParallelTorManager.TRANSPORT_COMBINED,
                     customBridges = "",
                     autoTransports = PLAN,
                     // The check races the plan itself and nothing else: the memory
