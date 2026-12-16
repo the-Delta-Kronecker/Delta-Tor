@@ -2603,6 +2603,7 @@ private fun TransportSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BottomPanel(
     state: AppState.VpnState,
