@@ -155,7 +155,7 @@ public sealed class TransportSheet : Form
         _scroll = Math.Clamp(_scroll, 0f, Math.Max(0f, _contentH - ListHeight));
     }
 
-    private static float RowHeight() =>
+    private float RowHeight() =>
         12f + _nameH + 4f + _descH + 12f;
 
     private static (string Description, Color DotColor) GetModeInfo(string mode)
