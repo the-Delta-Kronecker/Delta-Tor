@@ -1,14 +1,13 @@
 using System.Drawing.Drawing2D;
 using DeltaTor.App.Controls;
-using DeltaTor.Core;
 
 namespace DeltaTor.App;
 
 /// <summary>
-/// Transport mode sheet (Android TransportSheet, MainActivity 2509): modal bottom
-/// sheet anchored flush to the bottom of the main window. Shows the 11 transport
-/// modes with their colour dots and descriptions. Clicking a row picks the mode.
-/// Owner-drawn end to end.
+/// Transport mode sheet (Android TransportSheet, MainActivity 2509): a modal
+/// bottom sheet with a small gap under the main window. The 11 transport
+/// modes, centered labels, a check on the active one. Clicking a row picks
+/// the mode. Owner-drawn end to end.
 /// </summary>
 public sealed class TransportSheet : Form
 {
@@ -21,6 +20,8 @@ public sealed class TransportSheet : Form
     private const int BottomPad = 24;
     private const int MaxWidth = 480;
     private const int MinWidth = 360;
+    // Small gap between the sheet and the window's bottom edge (Android parity).
+    private const int BottomGap = 12;
 
     /// <summary>Current transport mode (for selection highlight).</summary>
     public string CurrentMode { get; set; } = "";
@@ -34,15 +35,14 @@ public sealed class TransportSheet : Form
         new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.SmallPt, FontStyle.Regular);
     private readonly Font _nameFont =
         new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Regular);
-    private readonly Font _descFont =
-        new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Regular);
+    private readonly Font _nameBoldFont =
+        new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold);
     private readonly Font _capFont =
         new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold);
 
     private readonly int _titleH;
     private readonly int _subH;
     private readonly int _nameH;
-    private readonly int _descH;
     private readonly int _headerH;
     private int _w = 440;
     private int _listTop;
@@ -55,7 +55,7 @@ public sealed class TransportSheet : Form
     private readonly List<Node> _nodes = new();
     private RectangleF _closeRect;
 
-    private sealed record Node(float Y, float H, string Value, string Label, string Description, Color DotColor, bool Selected);
+    private sealed record Node(float Y, float H, string Value, string Label, bool Selected);
 
     public TransportSheet()
     {
@@ -72,7 +72,6 @@ public sealed class TransportSheet : Form
         _titleH = TextRenderer.MeasureText("A", _titleFont).Height;
         _subH = TextRenderer.MeasureText("A", _subFont).Height;
         _nameH = TextRenderer.MeasureText("A", _nameFont).Height;
-        _descH = TextRenderer.MeasureText("A", _descFont).Height;
         _headerH = _titleH + 4 + _subH;
     }
 
@@ -100,7 +99,7 @@ public sealed class TransportSheet : Form
             var client = owner.RectangleToScreen(owner.ClientRectangle);
             Location = new Point(
                 client.Left + (client.Width - Width) / 2,
-                client.Bottom - Height);
+                client.Bottom - Height - BottomGap);
         }
 
         // Only Windows 10 needs a clip region; on Windows 11 DWM rounds the
@@ -128,7 +127,7 @@ public sealed class TransportSheet : Form
             _titleFont.Dispose();
             _subFont.Dispose();
             _nameFont.Dispose();
-            _descFont.Dispose();
+            _nameBoldFont.Dispose();
             _capFont.Dispose();
         }
         base.Dispose(disposing);
@@ -146,9 +145,7 @@ public sealed class TransportSheet : Form
         var y = 0f;
         foreach (var (value, label) in modes)
         {
-            var (desc, dotColor) = GetModeInfo(value);
-            var selected = value == CurrentMode;
-            _nodes.Add(new Node(y, RowHeight(), value, label, desc, dotColor, selected));
+            _nodes.Add(new Node(y, RowHeight(), value, label, value == CurrentMode));
             y += RowHeight();
         }
         _contentH = y;
@@ -156,69 +153,8 @@ public sealed class TransportSheet : Form
     }
 
     private float RowHeight() =>
-        12f + _nameH + 4f + _descH + 12f;
+        14f + _nameH + 14f;
 
-    private static (string Description, Color DotColor) GetModeInfo(string mode)
-    {
-        return mode switch
-        {
-            ParallelTorManager.TransportAuto =>
-            (
-                "Starts the transports ticked under AUTO RACERS one at a time, ten seconds apart, and keeps the first that reaches 100%.",
-                DeltaTorTheme.Accent
-            ),
-            ParallelTorManager.TransportFresh =>
-            (
-                "Every 72-hour collector list in one go: vanilla, obfs4 and webtunnel, IPv4 and IPv6, merged into a single list.",
-                DeltaTorTheme.Green
-            ),
-            ParallelTorManager.TransportCombined =>
-            (
-                "Every bridge except Fresh: the vanilla, obfs4 and webtunnel lists merged into a single list.",
-                DeltaTorTheme.Amber
-            ),
-            ParallelTorManager.TransportVanilla =>
-            (
-                "Plain bridges, no pluggable transport.",
-                DeltaTorTheme.Accent
-            ),
-            ParallelTorManager.TransportObfs4 =>
-            (
-                "obfs4 only, via lyrebird.",
-                DeltaTorTheme.Green
-            ),
-            ParallelTorManager.TransportWebtunnel =>
-            (
-                "webtunnel only, via lyrebird. Needs IPv6.",
-                DeltaTorTheme.Amber
-            ),
-            ParallelTorManager.TransportSnowflake =>
-            (
-                "Snowflake only, via lyrebird. Uses the bundled two bridges.",
-                DeltaTorTheme.AccentSoft
-            ),
-            ParallelTorManager.TransportMeekLite =>
-            (
-                "Meek Lite only, via lyrebird. Domain-fronted HTTP through a CDN.",
-                DeltaTorTheme.Amber
-            ),
-            ParallelTorManager.TransportDnstt =>
-            (
-                "dnstt only: a DNS tunnel client runs in-process and Tor connects through it. Slower, but hard to block.",
-                DeltaTorTheme.Green
-            ),
-            ParallelTorManager.TransportDirect =>
-            (
-                "No bridges at all — connects straight to a guard.",
-                DeltaTorTheme.Muted
-            ),
-            _ =>
-            (
-                "Uses only the bridge lines you paste below.",
-                DeltaTorTheme.Red
-            )
-        };
-    }
 
     // ---- input --------------------------------------------------------------
 
@@ -318,7 +254,7 @@ public sealed class TransportSheet : Form
             DrawUtil.DrawSpaced(g, "TRANSPORT", _titleFont, brush,
                 Pad, HeaderY, Width - Pad * 2f - 60f, 1.6f);
 
-        var subtitle = "Pick the transport for the next connect";
+        var subtitle = "Pick how Tor connects. Auto tries transports one by one.";
         using (var brush = new SolidBrush(DeltaTorTheme.Muted))
             DrawUtil.DrawSpaced(g, subtitle, _subFont, brush,
                 Pad, HeaderY + _titleH + 4f, Width - Pad * 2f, 0f);
@@ -349,8 +285,10 @@ public sealed class TransportSheet : Form
         var x = (float)Pad;
         var rowW = Width - Pad * 2f;
 
-        // Selected row: the accent wash and hairline Android draws behind the
-        // active mode, so the sheet says what is in force right now.
+        // Row background (Android): Surface for a normal row, an accent wash
+        // with 1px Accent border for the active one.
+        bool isFirst = node == _nodes[0];
+        bool isLast = node == _nodes[^1];
         if (node.Selected)
         {
             using (var wash = new SolidBrush(Color.FromArgb(0x2E, DeltaTorTheme.Accent)))
@@ -358,38 +296,50 @@ public sealed class TransportSheet : Form
             using (var edge = new Pen(DeltaTorTheme.Accent))
                 g.DrawRectangle(edge, x, rowY, rowW - 1f, node.H - 1f);
         }
-
-        // Coloured dot (7dp in Android)
-        var dotX = x + 12f;
-        var dotY = rowY + (node.H - 7f) / 2f;
-        using (var dotPath = DrawUtil.RoundedRect(new RectangleF(dotX, dotY, 7f, 7f), 3.5f))
-        using (var dotBrush = new SolidBrush(node.DotColor))
-            g.FillPath(dotBrush, dotPath);
-
-        // Label
-        var nameX = dotX + 7f + 10f;
-        using (var brush = new SolidBrush(node.Selected ? DeltaTorTheme.AccentLight : DeltaTorTheme.Text))
-            DrawUtil.DrawSpaced(g, node.Label, _nameFont, brush,
-                nameX, rowY + 12f, rowW - nameX - 40f, 1.2f);
-
-        // Description
-        using (var brush = new SolidBrush(DeltaTorTheme.Muted))
-            DrawUtil.DrawSpaced(g, node.Description, _descFont, brush,
-                nameX, rowY + 12f + _nameH + 4f, rowW - nameX - 12f, 1.1f);
-
-        // Checkmark on the active mode (the ✓ Android puts at the row's end).
-        if (node.Selected)
+        else
         {
-            using (var brush = new SolidBrush(DeltaTorTheme.AccentLight))
-                DrawUtil.DrawSpaced(g, "\u2713", _nameFont, brush,
-                    Width - Pad - 20f, rowY + 12f, 20f, 0f);
+            using (var fill = new SolidBrush(DeltaTorTheme.Surface))
+                g.FillRectangle(fill, x, rowY, rowW, node.H);
         }
 
-        // Hairline separator (except last)
+        // Left-aligned label (Android: Modifier.weight(1f) on Text in a Row).
+        // 16dp horizontal padding on both sides, vertically centered.
+        const int labelPadX = 16;
+        const int checkmarkW = 20;  // the ✓ box is 20dp in Android
+        var labelX = x + labelPadX;
+        var labelW = node.Selected
+            ? rowW - labelPadX - checkmarkW - labelPadX
+            : rowW - labelPadX * 2;
+        using var labelBrush = new SolidBrush(
+            node.Selected ? DeltaTorTheme.AccentLight : DeltaTorTheme.Text);
+        // The active mode is bold in Android (fontWeight = Bold).
+        DrawUtil.DrawSpaced(g, node.Label, node.Selected ? _nameBoldFont : _nameFont, labelBrush,
+            labelX, rowY + (node.H - _nameH) / 2f, labelW, 0f);
+
+        // Checkmark on the active mode (the ✓ Android puts at the row's end,
+        // inside the row's own 16dp padding).
+        if (node.Selected)
+        {
+            using var checkBrush = new SolidBrush(DeltaTorTheme.AccentLight);
+            DrawUtil.DrawSpaced(g, "\u2713", _nameFont, checkBrush,
+                x + rowW - labelPadX - checkmarkW, rowY + (node.H - _nameH) / 2f,
+                checkmarkW, 0f);
+        }
+
+        // Divider (Android DividerLine): 1px horizontal gradient
+        // transparent → Border → transparent.
         if (node != _nodes[^1])
         {
-            using var b = new SolidBrush(DeltaTorTheme.Border);
-            g.FillRectangle(b, x, rowY + node.H - 0.5f, rowW, 0.5f);
+            var divY = rowY + node.H - 0.5f;
+            using var divBrush = new System.Drawing.Drawing2D.LinearGradientBrush(
+                new RectangleF(x, divY, rowW, 1f),
+                Color.Transparent, Color.Transparent, 0f);
+            divBrush.InterpolationColors = new System.Drawing.Drawing2D.ColorBlend(3)
+            {
+                Positions = new[] { 0f, 0.5f, 1f },
+                Colors = new[] { Color.Transparent, DeltaTorTheme.Border, Color.Transparent }
+            };
+            g.FillRectangle(divBrush, x, divY, rowW, 1f);
         }
     }
 }

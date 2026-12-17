@@ -35,6 +35,16 @@ public abstract class CardForm : Form
     /// <summary>The card's top colour; its bottom is <see cref="DeltaTorTheme.Surface"/>.</summary>
     private static readonly Color CardTop = Color.FromArgb(0xFF, 0x20, 0x24, 0x2F);
 
+    /// <summary>Size of the app mark drawn in the card's top-left corner.</summary>
+    protected const int AppMarkSize = 26;
+
+    /// <summary>
+    /// The app mark's own box in the top-left corner of the card. Cards whose
+    /// content starts at the top pad shift their content right of it so the
+    /// mark never sits under the text.
+    /// </summary>
+    protected readonly Rectangle AppMarkRect;
+
     protected CardForm()
     {
         FormBorderStyle = FormBorderStyle.None;
@@ -46,6 +56,13 @@ public abstract class CardForm : Form
         DoubleBuffered = true;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+
+        AppMarkRect = new Rectangle(Pad, Pad, AppMarkSize, AppMarkSize);
+
+        // The app's own icon on every startup card: language picker,
+        // warmup check, notices — not the default Windows form icon.
+        if (TrayIcon.LoadAppIcon() is { } appIcon)
+            Icon = appIcon;
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -108,7 +125,24 @@ public abstract class CardForm : Form
                 g.FillRectangle(brush, full);
         }
 
+        // The DeltaTor mark, so every startup window says who it belongs to.
+        DrawAppMark(g);
+
         PaintCard(g);
+    }
+
+    /// <summary>
+    /// The app's own glyph in the card's top-left corner: a Delta in a ring,
+    /// drawn in the accent colour. The startup windows (language picker, the
+    /// first-run check, the notices) are borderless cards with no title bar, so
+    /// without this they carry no sign of the program they belong to.
+    /// </summary>
+    protected virtual void DrawAppMark(Graphics g)
+    {
+        using (var path = DrawUtil.RoundedRect(AppMarkRect, AppMarkSize / 2f))
+        using (var fill = new SolidBrush(Color.FromArgb(41, DeltaTorTheme.Accent)))
+            g.FillPath(fill, path);
+        Icons.AppIcon(g, AppMarkRect, DeltaTorTheme.AccentLight);
     }
 
     /// <summary>The card's own content, drawn on top of the filled card.</summary>

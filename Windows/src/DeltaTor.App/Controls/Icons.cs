@@ -166,4 +166,28 @@ public static class Icons
         g.DrawEllipse(pen, b.X + b.Width * 0.32f, b.Y, b.Width * 0.36f, b.Height);
         g.DrawLine(pen, b.X, b.Y + b.Height / 2f, b.Right, b.Y + b.Height / 2f);
     }
+
+    /// <summary>The DeltaTor mark used at the corner of every startup card
+    /// (language picker, warmup check, notices): a capital Delta in a circle,
+    /// the same glyph the tray and taskbar icon use.</summary>
+    public static void AppIcon(Graphics g, RectangleF b, Color color)
+    {
+        using var pen = new Pen(color, 2f)
+        {
+            StartCap = System.Drawing.Drawing2D.LineCap.Round,
+            EndCap = System.Drawing.Drawing2D.LineCap.Round,
+            LineJoin = System.Drawing.Drawing2D.LineJoin.Round
+        };
+        // The circle containing the mark.
+        using (var stroke = new Pen(color, 2f))
+            g.DrawEllipse(stroke, b.X, b.Y, b.Width, b.Height);
+        // The capital Delta: left vertical + right-pointing apex.
+        var cx = b.X + b.Width * 0.5f;
+        var top = b.Y + b.Height * 0.30f;
+        var baseY = b.Y + b.Height * 0.72f;
+        g.DrawLine(pen, b.X + b.Width * 0.30f, baseY, b.X + b.Width * 0.30f, top);
+        g.DrawLine(pen, b.X + b.Width * 0.30f, top, cx, b.Y + b.Height * 0.50f);
+        g.DrawLine(pen, cx, b.Y + b.Height * 0.50f, b.X + b.Width * 0.70f, baseY);
+        g.DrawLine(pen, b.X + b.Width * 0.70f, baseY, b.X + b.Width * 0.70f, top);
+    }
 }
