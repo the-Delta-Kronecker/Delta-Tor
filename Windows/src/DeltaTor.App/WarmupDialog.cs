@@ -194,6 +194,10 @@ public sealed class WarmupDialog : CardForm
         ? new[] { S.RunningLead, S.RunningWhy }
         : new[] { S.Lead, S.Why };
 
+    // Warmup paints its own Globe icon box at (Pad, Pad), so the app mark stays
+    // off the card here — the same Delta is on the tray and the exe already.
+    protected override void DrawAppMark(Graphics g) { }
+
     protected override void PaintCard(Graphics g)
     {
         var innerW = Width - Pad * 2;

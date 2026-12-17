@@ -120,6 +120,10 @@ public sealed class SendLogDialog : CardForm
         FinishLayout(width, buttonsTop + ButtonHeight * 2 + ButtonGap);
     }
 
+    // This card leads with its title at (Pad, Pad) and carries no icon, so the
+    // app mark stays off it — the same Delta is on the tray and the exe already.
+    protected override void DrawAppMark(Graphics g) { }
+
     protected override void PaintCard(Graphics g)
     {
         Draw(g, _title, DeltaTorTheme.Caption, _titleRect, DeltaTorTheme.Red, _rtl);

@@ -119,6 +119,9 @@ public sealed class TrayIcon : IDisposable
     private void ShowOwner()
     {
         if (_owner.IsDisposed) return;
+        // The window comes back from the tray the way it left: visible, in the
+        // taskbar, and restored to its normal size.
+        _owner.ShowInTaskbar = true;
         _owner.Show();
         _owner.WindowState = FormWindowState.Normal;
         _owner.BringToFront();

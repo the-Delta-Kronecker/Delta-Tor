@@ -25,7 +25,9 @@ namespace DeltaTor.App;
 public sealed class LanguageDialog : CardForm
 {
     private const int DialogWidth = 380;
-    private const int ButtonsTop = Pad;
+    // The app mark sits at (Pad, Pad, AppMarkSize, AppMarkSize), so the first
+    // pill starts below it to avoid overlap.
+    private const int ButtonsTop = Pad + CardForm.AppMarkSize + 10;
 
     private readonly GradientPill _english;
     private readonly GradientPill _russian;

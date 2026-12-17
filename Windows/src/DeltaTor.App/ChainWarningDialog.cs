@@ -95,6 +95,10 @@ public sealed class ChainWarningDialog : CardForm
         FinishLayout(width, buttonsTop + ButtonHeight);
     }
 
+    // This card leads with its title at (Pad, Pad) and carries no icon, so the
+    // app mark stays off it — the same Delta is on the tray and the exe already.
+    protected override void DrawAppMark(Graphics g) { }
+
     protected override void PaintCard(Graphics g)
     {
         var innerW = _dialogW - Pad * 2;

@@ -80,6 +80,9 @@ public sealed class MainForm : Form
     // under the first one.
     private bool _modalChildOpen;
 
+    // Minimize sends the window to the tray; this keeps the restore path clear.
+    private bool _hidingToTray;
+
     // The control drawer: a child window, so it always draws over the pills
     // this form paints.
     private readonly DrawerPanel _drawer = new();
@@ -219,6 +222,19 @@ public sealed class MainForm : Form
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
+        // Minimizing sends the window to the tray instead of the taskbar: the
+        // app keeps running in the background with its notification, and the
+        // tray icon is the way back in. Android's foreground service behaves
+        // the same way, so the two platforms agree here.
+        if (WindowState == FormWindowState.Minimized && !_hidingToTray)
+        {
+            _hidingToTray = true;
+            Hide();
+            ShowInTaskbar = false;
+            return;
+        }
+        if (WindowState != FormWindowState.Minimized) _hidingToTray = false;
+
         _drawer.SetBounds(0, 0, ClientSize.Width, ClientSize.Height);
         // ResizeRedraw covers the live-drag case; this also re-lays the
         // screen (and the pill bounds set during PaintBottomPanel) on

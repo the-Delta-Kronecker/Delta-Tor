@@ -136,6 +136,10 @@ public sealed class NoticeDialog : CardForm
         Invalidate();
     }
 
+    // Notice paints its own Warn icon at (Pad, Pad), so the app mark stays off
+    // the card here — the same Delta is on the tray and the exe already.
+    protected override void DrawAppMark(Graphics g) { }
+
     protected override void PaintCard(Graphics g)
     {
         // Icon box + amber title, then the scrolling body.
