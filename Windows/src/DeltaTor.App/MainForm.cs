@@ -1209,11 +1209,11 @@ public sealed class MainForm : Form
             DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold);
         var labelLine = g.MeasureString("A", capBold).Height;
         var valueLine = g.MeasureString("A", valueBold).Height;
-        var bodyLine = g.MeasureString("A", bodyBold).Height;
 
         var infoH = 5f + labelLine + 2f + valueLine + 5f;
         var statH = 6f + Math.Max(13f, labelLine) + 3f + valueLine + 6f;
-        var transportH = 6f + Math.Max(13f, labelLine) + 3f + bodyLine + 6f;
+        // Android's transport button is a fixed 40dp row (MainActivity 2771).
+        var transportH = 40f;
         var busy = s.Connecting || s.Stopping;
         _proxyLive = s.SocksEndpoint.Length > 0;
 
@@ -1227,7 +1227,10 @@ public sealed class MainForm : Form
         // START VPN the engine would decline.
         var pillsVisible = s.Connected || s.TorRunning || s.Stopping;
         var pillsH = pillsVisible ? 34f + 6f : 0f;
-        var total = 4f + pillsH + statH + 6f + statH + 6f + infoH + 9f + transportH + 4f;
+        // Panel stack, top to bottom: action pills, the two stat cards (one
+        // row), the two info pills and the transport card. Every row is
+        // counted once — an extra statH here left a dead gap under the panel.
+        var total = 4f + pillsH + statH + 6f + infoH + 9f + transportH + 4f;
         var y = ClientSize.Height - total + 4f;
 
         _pillActionRect = RectangleF.Empty;
@@ -1252,13 +1255,6 @@ public sealed class MainForm : Form
             DrawPill(g, _pillDisconnectRect, "DISCONNECT", !busy);
             y += 34f + 6f;
         }
-
-        // Transport card (StatCard style): the current transport, its colour
-        // dot and a chevron. Clicking it opens the transport sheet.
-        // Placed last in the panel so it is always reachable without scrolling
-        // (MainActivity 2718).
-        _transportCardRect = new RectangleF(padX, y + infoH + 9f, rowW, transportH);
-        DrawTransportCard(g, _transportCardRect, Config.TransportMode, capBold, bodyBold);
 
         // Speed: live on the home screen itself, not only in a notification.
         // The proxy modes count bytes through Tor's own accounting, so they are
@@ -1286,6 +1282,11 @@ public sealed class MainForm : Form
                 : "--";
         DrawInfoPill(g, padX, y, statW, infoH, "UP TIME", uptime, capBold, valueBold);
         DrawInfoPill(g, padX + statW + 8f, y, statW, infoH, "EXIT", exit, capBold, valueBold);
+
+        // Transport card (StatCard style): placed last so it sits at the very
+        // bottom of the panel, below the info pills (MainActivity 2718).
+        _transportCardRect = new RectangleF(padX, y + infoH + 9f, rowW, transportH);
+        DrawTransportCard(g, _transportCardRect, Config.TransportMode, capBold, bodyBold);
     }
 
     /// <summary>
@@ -1413,7 +1414,8 @@ public sealed class MainForm : Form
             g.DrawPath(pen, path);
         }
 
-        var labelLine = g.MeasureString("A", capFont).Height;
+        // Use bodyFont for label height (matches Android's labelSmall style)
+        var labelLine = g.MeasureString("A", bodyFont).Height;
         var rowH = Math.Max(13f, labelLine);
 
         // Coloured dot (7dp in Android)
