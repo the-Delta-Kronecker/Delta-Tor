@@ -61,7 +61,7 @@ object FirstRunWarmup {
      * would leave the other two empty and make the round mostly wasted. A transport
      * that has failed (progress -1) is not waited for -- it cannot get there.
      */
-    private const val STOP_PERCENT = 25
+    private const val STOP_PERCENT = 30
 
     /**
      * How long a round keeps running after the last live transport has reached

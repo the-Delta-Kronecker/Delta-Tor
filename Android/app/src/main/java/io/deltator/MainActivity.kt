@@ -849,7 +849,7 @@ private fun WarmupScreen(
 }
 
 /** The percentage a warm-up bar is filled at: the attempt's own finish line. */
-private const val WARMUP_FULL_PERCENT = 25
+private const val WARMUP_FULL_PERCENT = 30
 
 /**
  * Localized copy for [WarmupScreen], one language at a time (Config.language).

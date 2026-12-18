@@ -62,7 +62,7 @@ public static class FirstRunWarmup
     /// transport that has failed (progress -1) is not waited for -- it cannot get
     /// there.
     /// </summary>
-    public const int StopPercent = 25;
+    public const int StopPercent = 30;
 
     /// <summary>
     /// How long a round keeps running after the last live transport has reached
