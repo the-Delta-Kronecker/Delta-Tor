@@ -627,7 +627,8 @@ public sealed partial class DrawerPanel : Panel
         float x, float y, Size size) =>
         TextRenderer.DrawText(g, text, font,
             new Rectangle((int)x, (int)y, size.Width + 2, size.Height), color,
-            TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+            TextFormatFlags.WordBreak | TextFormatFlags.NoPadding |
+            TextFormatFlags.PreserveGraphicsClipping);
 
     /// <summary>Position a child control for the node that owns it. Children
     /// draw above the painted sheet, so one used to be shown only when it lay

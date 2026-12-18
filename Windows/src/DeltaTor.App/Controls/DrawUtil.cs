@@ -117,7 +117,8 @@ internal static class DrawUtil
                     (int)Math.Ceiling(font.GetHeight(g))),
                 color,
                 TextFormatFlags.NoPadding | TextFormatFlags.SingleLine |
-                TextFormatFlags.RightToLeft | TextFormatFlags.Left);
+                TextFormatFlags.RightToLeft | TextFormatFlags.Left |
+                TextFormatFlags.PreserveGraphicsClipping);
             return;
         }
 
@@ -160,7 +161,8 @@ internal static class DrawUtil
                     (int)Math.Round(bounds.Width), size.Height),
                 color,
                 TextFormatFlags.NoPadding | TextFormatFlags.SingleLine |
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.RightToLeft);
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.RightToLeft |
+                TextFormatFlags.PreserveGraphicsClipping);
             return;
         }
 

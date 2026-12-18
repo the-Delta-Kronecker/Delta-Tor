@@ -281,7 +281,8 @@ public sealed partial class DrawerPanel
                 else
                     TextRenderer.DrawText(g, emoji, _fEmoji!,
                         new Point((int)x, (int)(contentY + (17f - _emojiLineH) / 2f)),
-                        DeltaTorTheme.Text, TextFormatFlags.NoPadding);
+                        DeltaTorTheme.Text,
+                        TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping);
             }
             x += 19f + 12f;
 
