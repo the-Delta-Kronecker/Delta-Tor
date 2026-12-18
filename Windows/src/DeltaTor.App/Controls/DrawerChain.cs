@@ -33,7 +33,9 @@ public sealed partial class DrawerPanel
         flow.Add(ChainCardH,
             (g, sy) => DrawChainCard(g, new RectangleF(x, sy, cardW, ChainCardH), chain, connected),
             () => CloseThen(() => ChainTap?.Invoke()));
-        flow.Add(7f, (g, sy) => PaintGradientLine(g, sy, w));
+        // Spacer 6 then the 1px DividerLine.
+        flow.Add(6f, null);
+        flow.Add(1f, (g, sy) => PaintGradientLine(g, sy, w));
     }
 
     /// <summary>ProxyChainCard (MainActivity 2204): a 48px row whose own

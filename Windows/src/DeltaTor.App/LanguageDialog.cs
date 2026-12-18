@@ -25,13 +25,13 @@ namespace DeltaTor.App;
 public sealed class LanguageDialog : CardForm
 {
     private const int DialogWidth = 380;
-    // The app mark sits at (Pad, Pad, AppMarkSize, AppMarkSize), so the first
-    // pill starts below it to avoid overlap.
-    private const int ButtonsTop = Pad + CardForm.AppMarkSize + 10;
+    // Android: no header, just the three choices starting at the 20dp pad.
+    private const int ButtonsTop = Pad;
+    private const int ChoiceGap = 8;
 
-    private readonly GradientPill _english;
-    private readonly GradientPill _russian;
-    private readonly GradientPill _persian;
+    private readonly NoticeButton _english;
+    private readonly NoticeButton _russian;
+    private readonly NoticeButton _persian;
 
     /// <summary>The code picked, empty until one of the buttons is pressed.</summary>
     public string Selected { get; private set; } = "";
@@ -43,12 +43,12 @@ public sealed class LanguageDialog : CardForm
 
         _english = MakeButton("English", 0);
         _russian = MakeButton("Русский", 1);
-        _persian = MakeButton("فارسی", 2);
+        _persian = MakeButton("فارسی", 2, rtl: true);
         _english.Clicked += (_, _) => Pick(Config.LanguageEnglish);
         _russian.Clicked += (_, _) => Pick(Config.LanguageRussian);
         _persian.Clicked += (_, _) => Pick(Config.LanguagePersian);
 
-        // Children of the form: GradientPill's transparent corners ask the
+        // Children of the form: NoticeButton's transparent corners ask the
         // parent to paint, and this form paints the card.
         Controls.Add(_english);
         Controls.Add(_russian);
@@ -64,20 +64,17 @@ public sealed class LanguageDialog : CardForm
         LayoutButtons();
         // Three full-width pills stacked: the bottom of the last one is the
         // content height (ButtonsTop + 3 rows and the two gaps between them).
-        FinishLayout(DialogWidth, ButtonsTop + ButtonHeight * 3 + ButtonGap * 2);
+        FinishLayout(DialogWidth, ButtonsTop + ButtonHeight * 3 + ChoiceGap * 2);
     }
 
-    private static GradientPill MakeButton(string label, int tabIndex) => new()
+    private static NoticeButton MakeButton(string label, int tabIndex, bool rtl = false) => new()
     {
         Label = label,
-        Filled = false,
-        Radius = 13,
+        Primary = false,
+        Rtl = rtl,
         TabIndex = tabIndex,
         AccessibleName = label,
-        Height = ButtonHeight,
-        // No hairline around the choices: the user reads it as a stray light
-        // box around the label, not as part of the button.
-        ShowBorder = false
+        Height = ButtonHeight
     };
 
     private void Pick(string code)
@@ -91,10 +88,10 @@ public sealed class LanguageDialog : CardForm
     {
         var width = Width > 0 ? Width : DialogWidth;
         var y = ButtonsTop;
-        foreach (var pill in new[] { _english, _russian, _persian })
+        foreach (var button in new[] { _english, _russian, _persian })
         {
-            PlaceFull(pill, y, width);
-            y += ButtonHeight + ButtonGap;
+            PlaceFull(button, y, width);
+            y += ButtonHeight + ChoiceGap;
         }
     }
 

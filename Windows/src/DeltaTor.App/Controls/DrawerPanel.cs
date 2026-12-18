@@ -32,29 +32,41 @@ public sealed partial class DrawerPanel : Panel
     // Card geometry shared by the ADVANCED builders.
     private const float CardMargin = 20f;
     private const float CardPadX = 16f;
-    private const float CardPadY = 10f;
-    private const float CardGap = 16f;
+    private const float CardPadY = 8f;
+    private const float CardGap = 20f;
 
     // ---- type ---------------------------------------------------------------
-    // One face per role, created once and disposed with the control. Sizes
-    // are tuned for the 450px sheet: compact letter-spaced titles over
-    // generous body and mono text, so nothing shouts and nothing is tiny.
-    private readonly Font _fSection = new(DeltaTorTheme.FontFamilyName, 10f, FontStyle.Bold);
-    private readonly Font _fSummary = new(DeltaTorTheme.FontFamilyName, 9.5f);
-    private readonly Font _fCardTitle = new(DeltaTorTheme.FontFamilyName, 8.5f, FontStyle.Bold);
-    private readonly Font _fLabel = new(DeltaTorTheme.FontFamilyName, 8.5f, FontStyle.Bold);
-    private readonly Font _fLabelReg = new(DeltaTorTheme.FontFamilyName, 8.5f);
-    private readonly Font _fBody = new(DeltaTorTheme.FontFamilyName, 9.5f);
-    private readonly Font _fBodyBold = new(DeltaTorTheme.FontFamilyName, 9.5f, FontStyle.Bold);
-    private readonly Font _fRow = new(DeltaTorTheme.FontFamilyName, 10.5f, FontStyle.Bold);
-    private readonly Font _fName = new(DeltaTorTheme.FontFamilyName, 10.5f);
-    private readonly Font _fNameBold = new(DeltaTorTheme.FontFamilyName, 10.5f, FontStyle.Bold);
-    private readonly Font _fStat = new(DeltaTorTheme.FontFamilyName, 11f, FontStyle.Bold);
-    private readonly Font _fTiny = new(DeltaTorTheme.FontFamilyName, 8f, FontStyle.Bold);
-    private readonly Font _fMono = new("Consolas", 10f);
-    private readonly Font _fMonoBig = new("Consolas", 11f, FontStyle.Bold);
+    // One face per role, created once and disposed with the control. Every
+    // size is the documented ladder mapping of the Android sp value the
+    // drawer composes with: titleSmall 15sp, bodyMedium 14sp, bodySmall
+    // 12sp and labelSmall 10sp; 12.25pt for the 19sp CONTROLS heading.
+    private readonly Font _fSection = new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.H2Pt, FontStyle.Bold);
+    private readonly Font _fSummary = new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt);
+    private readonly Font _fCardTitle = new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold);
+    private readonly Font _fLabel = new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold);
+    // labelSmall is bold in the Android theme, so the "plain" label is bold
+    // too; only its alpha differs from the action labels.
+    private readonly Font _fLabelReg = new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold);
+    private readonly Font _fBody = new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.SmallPt);
+    private readonly Font _fBodyBold = new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold);
+    private readonly Font _fRow = new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold);
+    private readonly Font _fName = new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt);
+    private readonly Font _fNameBold = new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold);
+    // StatCell's count is 16sp bold (12pt, direct 16px→12pt: the ladder has no
+    // 16sp bucket); its memory line is 9sp bold (6.75pt).
+    private readonly Font _fStat = new(DeltaTorTheme.FontFamilyName, 12f, FontStyle.Bold);
+    private readonly Font _fStatMem = new(DeltaTorTheme.FontFamilyName, 6.75f, FontStyle.Bold);
+    private readonly Font _fTiny = new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold);
+    private readonly Font _fMono = new("Consolas", DeltaTorTheme.CaptionPt);
+    // 15sp bold monospace (the PROXY ONLY endpoint line) on the 15sp→9.5pt ladder.
+    private readonly Font _fMonoBig = new("Consolas", DeltaTorTheme.H2Pt, FontStyle.Bold);
+    // 9sp arrow glyph in the transport dropdown.
+    private readonly Font _fArrow = new(DeltaTorTheme.FontFamilyName, 6.75f);
+    private readonly Font _fHeaderTitle = new(DeltaTorTheme.FontFamilyName, 12.25f, FontStyle.Bold);
     private Font? _fEmoji;
 
+    private readonly float _headerTitleLineH;
+    private readonly float _headerSubLineH;
     private readonly float _sectionLineH;
     private readonly float _summaryLineH;
     private readonly float _cardTitleLineH;
@@ -63,6 +75,7 @@ public sealed partial class DrawerPanel : Panel
     private readonly float _rowLineH;
     private readonly float _nameLineH;
     private readonly float _statLineH;
+    private readonly float _statMemLineH;
     private readonly float _tinyLineH;
     private readonly float _monoLineH;
     private readonly float _monoBigLineH;
@@ -124,11 +137,15 @@ public sealed partial class DrawerPanel : Panel
     // for a direct message. Outlined so GITHUB stays the single filled action.
     private readonly GradientPill _tgChannel = new()
     {
-        Label = "CHANNEL", Filled = false, TelegramIcon = true
+        Label = "CHANNEL", Filled = false, TelegramIcon = true,
+        Height = 46, Radius = 13f, LabelPt = DeltaTorTheme.SmallPt,
+        FlatFill = true
     };
     private readonly GradientPill _tgMessage = new()
     {
-        Label = "MESSAGE", Filled = false, TelegramIcon = true
+        Label = "MESSAGE", Filled = false, TelegramIcon = true,
+        Height = 46, Radius = 13f, LabelPt = DeltaTorTheme.SmallPt,
+        FlatFill = true
     };
     private readonly System.Windows.Forms.Timer _slide = new() { Interval = 15 };
     private readonly System.Windows.Forms.Timer _sync = new() { Interval = 1000 };
@@ -158,6 +175,8 @@ public sealed partial class DrawerPanel : Panel
         using (var bmp = new Bitmap(1, 1))
         using (var mg = Graphics.FromImage(bmp))
         {
+            _headerTitleLineH = mg.MeasureString("A", _fHeaderTitle).Height;
+            _headerSubLineH = mg.MeasureString("A", DeltaTorTheme.Small).Height;
             _sectionLineH = mg.MeasureString("A", _fSection).Height;
             _summaryLineH = mg.MeasureString("A", _fSummary).Height;
             _cardTitleLineH = mg.MeasureString("A", _fCardTitle).Height;
@@ -166,6 +185,7 @@ public sealed partial class DrawerPanel : Panel
             _rowLineH = mg.MeasureString("A", _fRow).Height;
             _nameLineH = mg.MeasureString("A", _fName).Height;
             _statLineH = mg.MeasureString("A", _fStat).Height;
+            _statMemLineH = mg.MeasureString("A", _fStatMem).Height;
             _tinyLineH = mg.MeasureString("A", _fTiny).Height;
             _monoLineH = mg.MeasureString("A", _fMono).Height;
             _monoBigLineH = mg.MeasureString("A", _fMonoBig).Height;
@@ -226,9 +246,12 @@ public sealed partial class DrawerPanel : Panel
             _fName.Dispose();
             _fNameBold.Dispose();
             _fStat.Dispose();
+            _fStatMem.Dispose();
             _fTiny.Dispose();
             _fMono.Dispose();
             _fMonoBig.Dispose();
+            _fArrow.Dispose();
+            _fHeaderTitle.Dispose();
             _fEmoji?.Dispose();
         }
         base.Dispose(disposing);
@@ -478,21 +501,26 @@ public sealed partial class DrawerPanel : Panel
         using (var b = new SolidBrush(BackColor))
             g.FillRectangle(b, 0f, _viewBottom, w, Height - _viewBottom);
 
-        // Footer, bottom-up: GITHUB on the last row, the Telegram pair above it.
-        var rowH = 40;
-        var gap = 8;
-        var pad = 12;
-        var githubY = Height - pad - rowH;
-        _github.SetBounds(20, githubY, w - 40, rowH);
+        // Footer, top-down like the Android drawer: GITHUB pill first, then
+        // the Telegram pair under it.
+        const int rowH = 40;
+        const int pairH = 46;
+        const int gap = 10;
+        const int gapAbove = 8;
+        const int pad = 20;
+        const int bottom = 16;
+        var githubY = Height - bottom - pairH - gapAbove - rowH;
+        _github.SetBounds(pad, githubY, w - pad * 2, rowH);
 
-        var pairY = githubY - gap - rowH;
-        var pairW = (w - 40 - gap) / 2;
-        _tgChannel.SetBounds(20, pairY, pairW, rowH);
-        _tgMessage.SetBounds(20 + pairW + gap, pairY, pairW, rowH);
+        var pairY = githubY + rowH + gapAbove;
+        var pairW = (w - pad * 2 - gap) / 2;
+        _tgChannel.SetBounds(pad, pairY, pairW, pairH);
+        _tgMessage.SetBounds(pad + pairW + gap, pairY, pairW, pairH);
     }
 
-    /// <summary>Height the two-row footer occupies, measured from the bottom.</summary>
-    private const int FooterH = 12 + 40 + 8 + 40 + 12;
+    /// <summary>Height the two-row footer occupies, measured from the bottom:
+    /// 4 gap + GITHUB 40 + 8 + Telegram 46 + 16 bottom.</summary>
+    private const int FooterH = 4 + 40 + 8 + 46 + 16;
 
     /// <summary>Build the node list from live state; called only when dirty,
     /// never on a scroll frame.</summary>
@@ -504,6 +532,8 @@ public sealed partial class DrawerPanel : Panel
         BuildLocation(flow);
         flow.Add(1f, (g, sy) => PaintGradientLine(g, sy, Width));
         BuildAdvanced(flow);
+        // LazyColumn(contentPadding = PaddingValues(bottom = 20.dp)).
+        flow.Add(20f, null);
 
         _nodes.Clear();
         _nodes.AddRange(flow.Nodes);
@@ -514,31 +544,54 @@ public sealed partial class DrawerPanel : Panel
         _scroll = Math.Clamp(_scroll, 0f, MaxScroll);
     }
 
-    /// <summary>Fixed header: just the three-line close button, nothing else.
-    /// Sets the viewport bounds everything else uses.</summary>
+    /// <summary>Fixed header (ControlDrawer's Row + DividerLine): CONTROLS,
+    /// the one-line subtitle and the 36dp close box. Sets the viewport bounds
+    /// everything else uses.</summary>
     private void PaintHeader(Graphics g)
     {
         var w = Width;
-        const float rowY = 16f;
-        const float rowH = 36f;
-        const float bottom = rowY + rowH + 10f;
+        const float padStart = 20f;
+        const float padEnd = 16f;
+        const float padTop = 18f;
+        const float padBottom = 16f;
+        const float box = 36f;
+
+        var colH = _headerTitleLineH + 3f + _headerSubLineH;
+        var rowH = Math.Max(box, colH);
+        var bottom = padTop + rowH + padBottom;
 
         // Opaque background only (same color as the drawer): content is
         // clipped below _viewTop anyway; this just protects partial repaints.
         using (var b = new SolidBrush(BackColor))
-            g.FillRectangle(b, 0f, 0f, w, bottom);
+            g.FillRectangle(b, 0f, 0f, w, bottom + 1f);
 
-        // The close button as the same three lines as the menu glyph — no
-        // box, no border, no rule under it.
-        var close = new RectangleF(w - 16f - 36f, rowY, 36f, 36f);
-        Icons.Menu(g, new RectangleF(
-            close.X + (36f - 16f) / 2f, close.Y + (36f - 16f) / 2f, 16f, 16f),
+        using (var b = new SolidBrush(DeltaTorTheme.Text))
+            DrawUtil.DrawSpaced(g, "CONTROLS", _fHeaderTitle, b,
+                padStart, padTop, w - padStart - padEnd - box - 12f, 2.4f);
+
+        using (var b = new SolidBrush(DeltaTorTheme.Muted))
+            DrawUtil.DrawSpaced(g, "Everything here applies on the next connect",
+                DeltaTorTheme.Small, b, padStart, padTop + _headerTitleLineH + 3f,
+                w - padStart - padEnd - box - 12f, 0.2f);
+
+        // 36dp close box: Surface tile, BorderLight hairline, radius 12.
+        var close = new RectangleF(
+            w - padEnd - box, padTop + (rowH - box) / 2f, box, box);
+        var tile = new RectangleF(close.X + 0.5f, close.Y + 0.5f, box - 1f, box - 1f);
+        using (var path = DrawUtil.RoundedRect(tile, 12f))
+        {
+            using (var fill = new SolidBrush(DeltaTorTheme.Surface))
+                g.FillPath(fill, path);
+            using var pen = new Pen(DeltaTorTheme.BorderLight);
+            g.DrawPath(pen, path);
+        }
+        Icons.Close(g, new RectangleF(
+            close.X + (box - 13f) / 2f, close.Y + (box - 13f) / 2f, 13f, 13f),
             DeltaTorTheme.Text);
         _fixedHits.Add((close, Close));
 
-        _viewTop = bottom;
-        // Footer is two rows now: the Telegram pair, then GITHUB under it.
-        // 12 above the pair + 40 pair + 8 gap + 40 GITHUB + 12 below.
+        PaintGradientLine(g, bottom, w);
+        _viewTop = bottom + 1f;
         _viewBottom = Height - FooterH;
     }
 
@@ -558,16 +611,21 @@ public sealed partial class DrawerPanel : Panel
         g.FillPath(fill, path);
     }
 
-    private static void PaintGradientLine(Graphics g, float y, float w)
+    private static void PaintGradientLine(Graphics g, float y, float w) =>
+        PaintGradientRule(g, 0f, y, w);
+
+    /// <summary>DividerLine (MainActivity 4144) over an arbitrary span: inside a
+    /// card it covers the content width, not the whole drawer.</summary>
+    private static void PaintGradientRule(Graphics g, float x, float y, float w)
     {
         using var brush = new LinearGradientBrush(
-            new RectangleF(0f, y, 10f, 1f), Color.Transparent, Color.Transparent, 0f);
+            new RectangleF(x, y, 10f, 1f), Color.Transparent, Color.Transparent, 0f);
         brush.InterpolationColors = new ColorBlend(3)
         {
             Positions = new[] { 0f, 0.5f, 1f },
             Colors = new[] { Color.Transparent, DeltaTorTheme.Border, Color.Transparent }
         };
-        g.FillRectangle(brush, 0f, y, w, 1f);
+        g.FillRectangle(brush, x, y, w, 1f);
     }
 
     // ---- shared layout helpers ---------------------------------------------
@@ -625,18 +683,24 @@ public sealed partial class DrawerPanel : Panel
         Flow flow, string title, string summary, bool expanded, Action onClick)
     {
         var w = flow.W;
-        var h = 16f + _sectionLineH + 4f + _summaryLineH + 10f;
+        // DrawerSection: padding start/end 20, top 18, bottom 12; title + 4 +
+        // summary; Spacer 12, SHOW/HIDE, Spacer 8, 12dp chevron.
+        var h = 18f + _sectionLineH + 4f + _summaryLineH + 12f;
+        var action = expanded ? "HIDE" : "SHOW";
+        var aw = DrawUtil.SpacedWidth(action, _fLabel, 1.2f);
+        var textMaxW = w - 20f - 20f - 12f - aw - 8f - 12f;
         flow.Add(h, (g, sy) =>
         {
             using (var b = new SolidBrush(DeltaTorTheme.Text))
-                DrawUtil.DrawSpaced(g, title, _fSection, b, 20f, sy + 16f, w * 0.5f, 1.8f);
+                DrawUtil.DrawSpaced(g, title, _fSection, b, 20f, sy + 18f,
+                    textMaxW, 2f);
 
             // The summary may lead with a flag emoji; draw that as an image
             // (the emoji font is not guaranteed on Windows) and shift the
             // text over, keeping the emoji as fallback if no file ships.
             var sumX = 20f;
             var sumText = summary;
-            var sumY = sy + 16f + _sectionLineH + 4f;
+            var sumY = sy + 18f + _sectionLineH + 4f;
             var probe = summary;
             if (UiHelpers.TrySplitFlag(ref probe, out var flagCode))
             {
@@ -652,16 +716,16 @@ public sealed partial class DrawerPanel : Panel
             }
             using (var b = new SolidBrush(DeltaTorTheme.Muted))
                 DrawUtil.DrawSpaced(g, sumText, _fSummary, b, sumX,
-                    sumY, w - (sumX - 20f) - 150f, 0.2f);
+                    sumY, textMaxW, 0.2f);
 
-            var chev = new RectangleF(w - 20f - 12f,
-                sy + 16f + (_sectionLineH + 4f + _summaryLineH - 12f) / 2f, 12f, 12f);
-            var action = expanded ? "HIDE" : "SHOW";
-            var aw = DrawUtil.SpacedWidth(action, _fLabel, 1.2f);
+            // Compose centers the action and chevron on the Row's content
+            // (top 18 through bottom 12), not on the padded total height.
+            var midY = sy + 18f + (_sectionLineH + 4f + _summaryLineH) / 2f;
+            var chev = new RectangleF(w - 20f - 12f, midY - 6f, 12f, 12f);
             using (var b = new SolidBrush(
                 expanded ? DeltaTorTheme.AccentLight : DeltaTorTheme.Muted))
                 DrawUtil.DrawSpaced(g, action, _fLabel, b,
-                    chev.X - 8f - aw, chev.Y - 2f, aw + 2f, 1.2f);
+                    chev.X - 8f - aw, midY - _labelLineH / 2f, aw + 2f, 1.2f);
             Icons.Chevron(g, chev, DeltaTorTheme.AccentLight, expanded ? 180f : 0f);
         }, onClick);
     }

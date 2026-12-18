@@ -27,7 +27,10 @@ namespace DeltaTor.App;
 public abstract class CardForm : Form
 {
     protected const int Pad = 20;
-    protected const int Radius = 8;
+    /// <summary>The Compose dialogs' 22dp corner (see <see cref="CardChrome"/>:
+    /// DWM's own rounding is fixed on Windows 11, so this only shapes the
+    /// Windows 10 region fallback).</summary>
+    protected const int Radius = 22;
     protected const int ButtonHeight = 44;
     protected const int ButtonGap = 10;
     protected const int IconBox = 34;
@@ -35,15 +38,18 @@ public abstract class CardForm : Form
     /// <summary>The card's top colour; its bottom is <see cref="DeltaTorTheme.Surface"/>.</summary>
     private static readonly Color CardTop = Color.FromArgb(0xFF, 0x20, 0x24, 0x2F);
 
-    /// <summary>Size of the app mark drawn in the card's top-left corner.</summary>
-    protected const int AppMarkSize = 26;
+    /// <summary>A flat card fill. Null keeps the 20242F→Surface gradient the
+    /// startup dialogs share; the chain warning is a Material AlertDialog with
+    /// a flat #14171F surface instead.</summary>
+    protected virtual Color? FlatCardColor => null;
 
-    /// <summary>
-    /// The app mark's own box in the top-left corner of the card. Cards whose
-    /// content starts at the top pad shift their content right of it so the
-    /// mark never sits under the text.
-    /// </summary>
-    protected readonly Rectangle AppMarkRect;
+    /// <summary>The frame hairline: DWM draws it on Windows 11, this class on
+    /// Windows 10. Material's AlertDialog has no outline, so the chain warning
+    /// sets it to its own container colour.</summary>
+    protected virtual Color CardBorderColor => DeltaTorTheme.BorderLight;
+
+    /// <summary>Padding below the last drawn element.</summary>
+    protected virtual int BottomPad => Pad;
 
     protected CardForm()
     {
@@ -57,8 +63,6 @@ public abstract class CardForm : Form
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
 
-        AppMarkRect = new Rectangle(Pad, Pad, AppMarkSize, AppMarkSize);
-
         // The app's own icon on every startup card: language picker,
         // warmup check, notices — not the default Windows form icon.
         if (TrayIcon.LoadAppIcon() is { } appIcon)
@@ -70,7 +74,7 @@ public abstract class CardForm : Form
         base.OnHandleCreated(e);
         // Ask DWM for the rounded, anti-aliased frame first. Only if this build
         // cannot provide one (Windows 10) is the aliased region clip used.
-        CardChrome.Apply(Handle);
+        CardChrome.Apply(Handle, CardBorderColor);
         FitRegion();
     }
 
@@ -106,13 +110,23 @@ public abstract class CardForm : Form
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             var full = new RectangleF(0f, 0f, Width, Height);
             using (var path = DrawUtil.RoundedRect(full, Radius))
-            using (var brush = new System.Drawing.Drawing2D.LinearGradientBrush(
-                full, CardTop, DeltaTorTheme.Surface, 90f))
-                g.FillPath(brush, path);
+            {
+                if (FlatCardColor is { } flat)
+                {
+                    using var brush = new SolidBrush(flat);
+                    g.FillPath(brush, path);
+                }
+                else
+                {
+                    using var brush = new System.Drawing.Drawing2D.LinearGradientBrush(
+                        full, CardTop, DeltaTorTheme.Surface, 90f);
+                    g.FillPath(brush, path);
+                }
+            }
 
             using (var stroke = DrawUtil.RoundedRect(
                 new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Radius))
-            using (var pen = new Pen(DeltaTorTheme.BorderLight))
+            using (var pen = new Pen(CardBorderColor))
                 g.DrawPath(pen, stroke);
         }
         else
@@ -120,29 +134,20 @@ public abstract class CardForm : Form
             // Windows 11: a plain rectangle. DWM supplies the rounded outline and
             // its border, so drawing our own curve here would double it up.
             var full = new Rectangle(0, 0, Width, Height);
-            using (var brush = new System.Drawing.Drawing2D.LinearGradientBrush(
-                full, CardTop, DeltaTorTheme.Surface, 90f))
+            if (FlatCardColor is { } flat)
+            {
+                using var brush = new SolidBrush(flat);
                 g.FillRectangle(brush, full);
+            }
+            else
+            {
+                using var brush = new System.Drawing.Drawing2D.LinearGradientBrush(
+                    full, CardTop, DeltaTorTheme.Surface, 90f);
+                g.FillRectangle(brush, full);
+            }
         }
 
-        // The DeltaTor mark, so every startup window says who it belongs to.
-        DrawAppMark(g);
-
         PaintCard(g);
-    }
-
-    /// <summary>
-    /// The app's own glyph in the card's top-left corner: a Delta in a ring,
-    /// drawn in the accent colour. The startup windows (language picker, the
-    /// first-run check, the notices) are borderless cards with no title bar, so
-    /// without this they carry no sign of the program they belong to.
-    /// </summary>
-    protected virtual void DrawAppMark(Graphics g)
-    {
-        using (var path = DrawUtil.RoundedRect(AppMarkRect, AppMarkSize / 2f))
-        using (var fill = new SolidBrush(Color.FromArgb(41, DeltaTorTheme.Accent)))
-            g.FillPath(fill, path);
-        Icons.AppIcon(g, AppMarkRect, DeltaTorTheme.AccentLight);
     }
 
     /// <summary>The card's own content, drawn on top of the filled card.</summary>
@@ -156,13 +161,18 @@ public abstract class CardForm : Form
     protected void FinishLayout(int width, int contentHeight)
     {
         Width = width;
-        Height = contentHeight + Pad;
+        Height = contentHeight + BottomPad;
         FitRegion();
     }
 
     /// <summary>Measure wrapped text the way <see cref="Draw"/> renders it.</summary>
     protected static Size Measure(string text, Font font, int width, bool rtl = false) =>
         TextRenderer.MeasureText(text, font, new Size(width, int.MaxValue), Flags(rtl));
+
+    /// <summary>Measure wrapped text centered across <paramref name="width"/>.</summary>
+    protected static Size MeasureCentered(string text, Font font, int width, bool rtl = false) =>
+        TextRenderer.MeasureText(text, font, new Size(width, int.MaxValue),
+            Flags(rtl) | TextFormatFlags.HorizontalCenter);
 
     /// <summary>
     /// Draw one block of text. GDI (not GDI+) with the same flags used to
@@ -173,13 +183,26 @@ public abstract class CardForm : Form
         Color color, bool rtl = false) =>
         TextRenderer.DrawText(g, text, font, box, color, Flags(rtl));
 
+    /// <summary>Draw a block of text centered across its rectangle.</summary>
+    protected static void DrawCentered(Graphics g, string text, Font font, Rectangle box,
+        Color color, bool rtl = false) =>
+        TextRenderer.DrawText(g, text, font, box, color,
+            Flags(rtl) | TextFormatFlags.HorizontalCenter);
+
+    /// <summary>Draw a block that is capped by its rectangle and ends in an
+    /// ellipsis when the text overflows (Compose maxLines + ellipsis).</summary>
+    protected static void DrawEllipsized(Graphics g, string text, Font font, Rectangle box,
+        Color color, bool rtl = false) =>
+        TextRenderer.DrawText(g, text, font, box, color,
+            Flags(rtl) | TextFormatFlags.EndEllipsis);
+
     private static TextFormatFlags Flags(bool rtl) =>
         TextFormatFlags.WordBreak | TextFormatFlags.NoPadding |
         TextFormatFlags.GlyphOverhangPadding |
         (rtl ? TextFormatFlags.RightToLeft | TextFormatFlags.Right : TextFormatFlags.Left);
 
-    /// <summary>Put a half-width pair of pills on one row.</summary>
-    protected static void PlacePair(GradientPill left, GradientPill right, int y, int width)
+    /// <summary>Put a half-width pair of buttons on one row.</summary>
+    protected static void PlacePair(Control left, Control right, int y, int width)
     {
         var innerW = width - Pad * 2;
         var halfW = (innerW - ButtonGap) / 2;
@@ -187,7 +210,7 @@ public abstract class CardForm : Form
         right.SetBounds(Pad + halfW + ButtonGap, y, halfW, ButtonHeight);
     }
 
-    /// <summary>Put one full-width pill on its own row.</summary>
-    protected static void PlaceFull(GradientPill pill, int y, int width) =>
-        pill.SetBounds(Pad, y, width - Pad * 2, ButtonHeight);
+    /// <summary>Put one full-width button on its own row.</summary>
+    protected static void PlaceFull(Control button, int y, int width) =>
+        button.SetBounds(Pad, y, width - Pad * 2, ButtonHeight);
 }

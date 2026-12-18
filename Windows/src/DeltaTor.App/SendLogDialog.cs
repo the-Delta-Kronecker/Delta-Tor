@@ -21,8 +21,9 @@ namespace DeltaTor.App;
 public sealed class SendLogDialog : CardForm
 {
     private const int DialogWidth = 460;
-    private const int TitleGap = 10;
+    private const int HeaderGap = 14;
     private const int BlockGap = 8;
+    private const int ButtonTopGap = 20;
 
     private readonly ErrorReport _report;
     private readonly string _title;
@@ -30,16 +31,22 @@ public sealed class SendLogDialog : CardForm
     private readonly string _hint;
     private readonly bool _rtl;
 
-    private readonly GradientPill _send;
-    private readonly GradientPill _later;
+    private readonly NoticeButton _send;
+    private readonly NoticeButton _later;
 
     // The body is drawn a touch heavier than the hint, like Android's
     // bodyMedium-bold paragraph above the muted hint line.
     private readonly Font _bodyFont =
         new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold);
+    // Android's error block is monospace 11sp / lineHeight 15, red, capped at
+    // three lines with an ellipsis. 11sp sits between the ladder's 10sp (7.25pt)
+    // and 12sp (8pt) rungs, so 7.6pt.
+    private readonly Font _errorFont =
+        new("Consolas", 7.6f, FontStyle.Regular);
 
     private int _dialogW = DialogWidth;
     private Rectangle _titleRect, _bodyRect, _errorRect, _hintRect;
+    private int _errorLineH;
     private bool _hasError;
 
     public SendLogDialog(ErrorReport report)
@@ -51,16 +58,10 @@ public sealed class SendLogDialog : CardForm
         _hint = copy.Hint;
         _rtl = Config.Language == Config.LanguagePersian;
 
-        _send = new GradientPill { Filled = true, Radius = 13, Label = copy.Send };
-        _later = new GradientPill
-        {
-            Filled = false,
-            ShowBorder = true,
-            Radius = 13,
-            Label = copy.Later
-        };
+        _send = new NoticeButton { Primary = true, Label = copy.Send, Rtl = _rtl };
+        _later = new NoticeButton { Primary = false, Label = copy.Later, Rtl = _rtl };
 
-        // Children of the form: GradientPill's transparent corners ask the
+        // Children of the form: NoticeButton's transparent corners ask the
         // parent to paint, and this form paints the card.
         Controls.Add(_send);
         Controls.Add(_later);
@@ -91,15 +92,16 @@ public sealed class SendLogDialog : CardForm
         _dialogW = width;
         var innerW = width - Pad * 2;
 
-        // The app mark owns the top-left corner, so the title starts to its
-        // right and the body follows below it.
-        var titleX = Pad + AppMarkSize + 12;
+        // Header: the 34px red box with the warn glyph, the title beside it.
+        using var titleFont = new Font(
+            DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold);
+        var titleX = Pad + IconBox + 12;
         var titleW = width - titleX - Pad;
-
-        var titleH = Measure(_title, DeltaTorTheme.Caption, titleW, _rtl).Height;
+        var titleH = Measure(_title, titleFont, titleW, _rtl).Height;
+        var headerH = Math.Max(IconBox, titleH);
         var y = Pad;
-        _titleRect = new Rectangle(titleX, y, titleW, titleH);
-        y += titleH + TitleGap;
+        _titleRect = new Rectangle(titleX, y + (headerH - titleH) / 2, titleW, titleH);
+        y += headerH + HeaderGap;
 
         var bodyH = Measure(_body, _bodyFont, innerW, _rtl).Height;
         _bodyRect = new Rectangle(Pad, y, innerW, bodyH);
@@ -109,7 +111,9 @@ public sealed class SendLogDialog : CardForm
         if (_hasError)
         {
             y += BlockGap;
-            var errorH = Measure(_report.Message!, DeltaTorTheme.Body, innerW, _rtl).Height;
+            _errorLineH = Measure("Ag", _errorFont, innerW, _rtl).Height;
+            var fullH = Measure(_report.Message!, _errorFont, innerW, _rtl).Height;
+            var errorH = Math.Min(fullH, _errorLineH * 3);
             _errorRect = new Rectangle(Pad, y, innerW, errorH);
             y += errorH;
         }
@@ -119,29 +123,38 @@ public sealed class SendLogDialog : CardForm
         _hintRect = new Rectangle(Pad, y, innerW, hintH);
         y += hintH;
 
-        var buttonsTop = y + 18;
+        var buttonsTop = y + ButtonTopGap;
         PlaceFull(_send, buttonsTop, width);
         PlaceFull(_later, buttonsTop + ButtonHeight + ButtonGap, width);
         FinishLayout(width, buttonsTop + ButtonHeight * 2 + ButtonGap);
     }
 
-    // The card carries the DeltaTor mark in its top-left corner, so the title
-    // sits beside it — every startup window says who it belongs to.
-    protected override void DrawAppMark(Graphics g)
-    {
-        using (var path = DrawUtil.RoundedRect(AppMarkRect, AppMarkSize / 2f))
-        using (var fill = new SolidBrush(Color.FromArgb(41, DeltaTorTheme.Accent)))
-            g.FillPath(fill, path);
-        Icons.AppIcon(g, AppMarkRect, DeltaTorTheme.AccentLight);
-    }
-
     protected override void PaintCard(Graphics g)
     {
-        Draw(g, _title, DeltaTorTheme.Caption, _titleRect, DeltaTorTheme.Red, _rtl);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        var boxRect = new RectangleF(Pad, Pad, IconBox, IconBox);
+        using (var path = DrawUtil.RoundedRect(boxRect, 11f))
+        using (var fill = new SolidBrush(Color.FromArgb(41, DeltaTorTheme.Red))) // alpha 0.16
+            g.FillPath(fill, path);
+        const float icon = 16f;
+        Icons.Warn(g,
+            new RectangleF(boxRect.X + (IconBox - icon) / 2f,
+                boxRect.Y + (IconBox - icon) / 2f, icon, icon),
+            DeltaTorTheme.Red);
+
+        using (var titleFont = new Font(
+            DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold))
+        using (var titleBrush = new SolidBrush(DeltaTorTheme.Red))
+        {
+            var spacing = _rtl ? 0f : 1.5f;
+            DrawUtil.DrawSpaced(g, _title, titleFont, titleBrush,
+                _titleRect.X, _titleRect.Y, _titleRect.Width, spacing);
+        }
+
         Draw(g, _body, _bodyFont, _bodyRect, DeltaTorTheme.Text, _rtl);
         if (_hasError)
-            Draw(g, _report.Message ?? "", DeltaTorTheme.Body, _errorRect,
-                DeltaTorTheme.Muted, _rtl);
+            DrawEllipsized(g, _report.Message ?? "", _errorFont, _errorRect,
+                DeltaTorTheme.Red, _rtl);
         Draw(g, _hint, DeltaTorTheme.Small, _hintRect, DeltaTorTheme.Muted, _rtl);
     }
 
@@ -149,6 +162,7 @@ public sealed class SendLogDialog : CardForm
     {
         base.OnFormClosed(e);
         _bodyFont.Dispose();
+        _errorFont.Dispose();
     }
 
     private void SendAndClose()

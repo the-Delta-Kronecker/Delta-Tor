@@ -34,20 +34,27 @@ public sealed class ChainSheet : Form
     public string PickedHost { get; private set; } = "";
     public int PickedPort { get; private set; }
 
+    // labelLarge (14sp) with 1.6 tracking, like the transport sheet's title.
     private readonly Font _titleFont =
-        new(DeltaTorTheme.FontFamilyName, 10f, FontStyle.Bold);
+        new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold);
+    // labelSmall (10sp bold), the muted summary under it.
     private readonly Font _subFont =
-        new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.SmallPt, FontStyle.Regular);
+        new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold);
+    // labelMedium (12sp) bold, for TEST and the retry action.
     private readonly Font _testFont =
         new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.SmallPt, FontStyle.Bold);
+    // bodyMedium for hosts and the fetch-state lines.
     private readonly Font _nameFont =
         new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Regular);
+    // labelSmall (10sp bold) for "port N".
     private readonly Font _capFont =
-        new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.SmallPt, FontStyle.Regular);
+        new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold);
+    // labelLarge bold for the millisecond value.
     private readonly Font _msFont =
         new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold);
+    // titleSmall bold (14sp) for the country headers.
     private readonly Font _groupFont =
-        new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.H2Pt, FontStyle.Bold);
+        new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold);
 
     private readonly System.Windows.Forms.Timer _tick = new() { Interval = 250 };
 
@@ -191,12 +198,12 @@ public sealed class ChainSheet : Form
         _scroll = Math.Clamp(_scroll, 0f, Math.Max(0f, _contentH - ListHeight));
     }
 
-    private static float GroupHeaderHeight() =>
-        12f + TextRenderer.MeasureText("A", DeltaTorTheme.H2).Height + 4f;
+    private float GroupHeaderHeight() =>
+        12f + TextRenderer.MeasureText("A", _groupFont).Height + 4f;
 
-    private static float RowHeight() =>
-        10f + TextRenderer.MeasureText("A", DeltaTorTheme.Body).Height + 2f +
-        TextRenderer.MeasureText("A", DeltaTorTheme.Small).Height + 10f;
+    private float RowHeight() =>
+        10f + TextRenderer.MeasureText("A", _nameFont).Height +
+        TextRenderer.MeasureText("A", _capFont).Height + 10f;
 
     // ---- input --------------------------------------------------------------
 
@@ -335,11 +342,15 @@ public sealed class ChainSheet : Form
             ? DeltaTorTheme.Amber
             : servers.Count > 0 ? DeltaTorTheme.Accent : DeltaTorTheme.Muted;
         var testW = DrawUtil.SpacedWidth(test, _testFont, 1.2f);
-        var testY = HeaderY + (_headerH - _subH) / 2f;
+        var testH = TextRenderer.MeasureText("A", _testFont).Height;
+        // Android centres TEST against the whole title+subtitle row and pads
+        // the tap target 8dp horizontally, 6dp vertically.
+        var testY = HeaderY + (_headerH - testH) / 2f;
         using (var brush = new SolidBrush(testColor))
             DrawUtil.DrawSpaced(g, test, _testFont, brush,
                 Width - Pad - testW, testY, testW + 2f, 1.2f);
-        _testRect = new RectangleF(Width - Pad - testW - 8f, testY - 6f, testW + 16f, 24f);
+        _testRect = new RectangleF(
+            Width - Pad - testW - 8f, testY - 6f, testW + 16f, testH + 12f);
     }
 
     private void DrawBody(Graphics g)
@@ -369,30 +380,48 @@ public sealed class ChainSheet : Form
     private void DrawEmpty(Graphics g)
     {
         var cx = Width / 2f;
-        var cy = _listTop + ListHeight / 2f;
+        var centerY = _listTop + ListHeight / 2f;
+        var lineH = TextRenderer.MeasureText("A", _nameFont).Height;
         _retryRect = RectangleF.Empty;
+
         if (ProxyChainManager.Fetching)
         {
-            DrawSpinner(g, new PointF(cx, cy - 20f), 14f, DeltaTorTheme.Accent);
+            // Android: a 28dp CircularProgressIndicator, 14dp gap, then the
+            // bodyMedium line, all in one centred column.
+            const float spinner = 28f;
+            const float gap = 14f;
+            var top = centerY - (spinner + gap + lineH) / 2f;
+            DrawSpinner(g, new PointF(cx, top + spinner / 2f), spinner / 2f,
+                DeltaTorTheme.Accent);
             TextRenderer.DrawText(g, "در حال دریافت سرورها\u2026",
-                _nameFont, new Rectangle(0, (int)cy + 4, Width, 24),
+                _nameFont,
+                new Rectangle(0, (int)(top + spinner + gap), Width, lineH),
                 DeltaTorTheme.Muted,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding |
+                TextFormatFlags.SingleLine);
             return;
         }
 
-        TextRenderer.DrawText(g, "دریافت لیست سرورها ناموفق بود",
-            _nameFont, new Rectangle(0, (int)cy - 18, Width, 24),
-            DeltaTorTheme.Muted,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
-
         var retry = "تلاش دوباره";
-        var retryW = DrawUtil.SpacedWidth(retry, _testFont, 1.2f);
-        var retryY = cy + 8f;
+        var retryH = TextRenderer.MeasureText("A", _testFont).Height;
+        const float midGap = 10f;
+        var textTop = centerY - (lineH + midGap + retryH) / 2f;
+
+        TextRenderer.DrawText(g, "دریافت لیست سرورها ناموفق بود",
+            _nameFont, new Rectangle(0, (int)textTop, Width, lineH),
+            DeltaTorTheme.Muted,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding |
+            TextFormatFlags.SingleLine);
+
+        // labelMedium bold with no tracking: spacing breaks Persian letterforms.
+        var retryY = textTop + lineH + midGap;
+        var retryW = DrawUtil.SpacedWidth(retry, _testFont, 0f);
         using (var brush = new SolidBrush(DeltaTorTheme.Accent))
             DrawUtil.DrawSpaced(g, retry, _testFont, brush,
-                cx - retryW / 2f, retryY, retryW + 2f, 1.2f);
-        _retryRect = new RectangleF(cx - retryW / 2f - 6f, retryY - 4f, retryW + 12f, 24f);
+                cx - retryW / 2f, retryY, retryW + 2f, 0f);
+        // Android pads the tap target 12dp horizontally, 6dp vertically.
+        _retryRect = new RectangleF(
+            cx - retryW / 2f - 12f, retryY - 6f, retryW + 24f, retryH + 12f);
     }
 
     private static void DrawSpinner(Graphics g, PointF c, float r, Color color)
@@ -416,7 +445,7 @@ public sealed class ChainSheet : Form
         var text = $"{title} \u00b7 {count}";
         if (code.Length == 2)
         {
-            var flagY = y + 12f + (line - 15f) / 2f;
+            var flagY = y + 12f + (line - 16f) / 2f;
             if (UiHelpers.DrawFlag(g, code, x, flagY, 16f))
             {
                 x += 16f + 6f;
@@ -441,7 +470,7 @@ public sealed class ChainSheet : Form
                 x, y + 10f, Width - Pad * 2f - 70f, 0f);
         using (var brush = new SolidBrush(DeltaTorTheme.Muted))
             DrawUtil.DrawSpaced(g, $"port {server.Port}", _capFont, brush,
-                x, y + 10f + nameLine + 2f, Width - Pad * 2f - 70f, 0f);
+                x, y + 10f + nameLine, Width - Pad * 2f - 70f, 0f);
 
         var running = AppState.Chain.TestTotal >= 0;
         var text = server.Tested
@@ -450,8 +479,10 @@ public sealed class ChainSheet : Form
         var color = server.Tested ? DeltaTorTheme.Green : DeltaTorTheme.Muted;
         var w = DrawUtil.SpacedWidth(text, _msFont, 0f);
         var msLine = TextRenderer.MeasureText("A", _msFont).Height;
+        // Android centres the value against the whole host+port column, not
+        // just the host line.
         using (var brush = new SolidBrush(color))
             DrawUtil.DrawSpaced(g, text, _msFont, brush,
-                Width - Pad - w, y + 10f + (nameLine - msLine) / 2f, w + 2f, 0f);
+                Width - Pad - w, y + (RowHeight() - msLine) / 2f, w + 2f, 0f);
     }
 }

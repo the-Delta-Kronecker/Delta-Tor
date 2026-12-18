@@ -18,7 +18,7 @@ namespace DeltaTor.App;
 public sealed class NoticeDialog : CardForm
 {
     private readonly Notice _notice;
-    private readonly GradientPill _ok;
+    private readonly NoticeButton _ok;
     // Not disposed: the rows share it for the dialog's lifetime.
     private readonly Font _leadFont;
 
@@ -45,14 +45,10 @@ public sealed class NoticeDialog : CardForm
         _notice = notice;
         _leadFont = new Font(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold);
 
-        _ok = new GradientPill
+        _ok = new NoticeButton
         {
-            Filled = true,
-            Radius = 13,
-            Label = "OK",
-            // No light hairline: on the dark card it reads as a stray white
-            // outline around the button rather than part of it.
-            ShowBorder = false
+            Primary = true,
+            Label = "OK"
         };
         // A child of the form, not of a nested panel: GradientPill's
         // transparent corners ask the parent to paint, and this form paints
@@ -84,13 +80,13 @@ public sealed class NoticeDialog : CardForm
         MeasureBlocks(width - Pad * 2);
 
         // Header height comes from the title as painted (bold, beside the box).
-        _headerH = AppMarkSize;
+        _headerH = IconBox;
         if (!string.IsNullOrWhiteSpace(_notice.Title))
         {
             using var titleFont = new Font(
                 DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold);
-            var titleW = width - Pad * 2 - AppMarkSize - 12;
-            _headerH = Math.Max(AppMarkSize, Measure(_notice.Title, titleFont, titleW).Height);
+            var titleW = width - Pad * 2 - IconBox - 12;
+            _headerH = Math.Max(IconBox, Measure(_notice.Title, titleFont, titleW).Height);
         }
 
         _blocksTop = Pad + _headerH + 14;
@@ -136,21 +132,20 @@ public sealed class NoticeDialog : CardForm
         Invalidate();
     }
 
-    // Notice carries the DeltaTor mark in its top-left corner, like every
-    // other startup card — the mark is the app's identity on all of them.
-    protected override void DrawAppMark(Graphics g)
-    {
-        using (var path = DrawUtil.RoundedRect(AppMarkRect, AppMarkSize / 2f))
-        using (var fill = new SolidBrush(Color.FromArgb(41, DeltaTorTheme.Accent)))
-            g.FillPath(fill, path);
-        Icons.AppIcon(g, AppMarkRect, DeltaTorTheme.AccentLight);
-    }
-
     protected override void PaintCard(Graphics g)
     {
-        // The app mark in the top-left corner, the amber title beside it, then
-        // the scrolling body.
-        var box = new RectangleF(AppMarkRect.X, AppMarkRect.Y, AppMarkRect.Width, AppMarkRect.Height);
+        // The 34px amber box with the warn glyph, the amber title beside it,
+        // then the scrolling body (Compose NoticeDialog).
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        var boxRect = new RectangleF(Pad, Pad, IconBox, IconBox);
+        using (var path = DrawUtil.RoundedRect(boxRect, 11f))
+        using (var fill = new SolidBrush(Color.FromArgb(41, DeltaTorTheme.Amber))) // alpha 0.16
+            g.FillPath(fill, path);
+        const float icon = 16f;
+        Icons.Warn(g,
+            new RectangleF(boxRect.X + (IconBox - icon) / 2f,
+                boxRect.Y + (IconBox - icon) / 2f, icon, icon),
+            DeltaTorTheme.Amber);
 
         var rtl = Config.Language == Config.LanguagePersian;
         if (!string.IsNullOrWhiteSpace(_notice.Title))
@@ -158,12 +153,13 @@ public sealed class NoticeDialog : CardForm
             using var font = new Font(
                 DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold);
             using var brush = new SolidBrush(DeltaTorTheme.AmberLight);
-            var titleW = _dialogW - Pad * 2 - AppMarkSize - 12;
+            var titleW = _dialogW - Pad * 2 - IconBox - 12;
             // Label-small with letter spacing, as Android draws it; the spaced
             // draw keeps the tracking the style asks for.
             var titleH = Measure(_notice.Title, font, titleW, rtl).Height;
+            var spacing = rtl ? 0f : 1.5f;
             DrawUtil.DrawSpaced(g, _notice.Title, font, brush,
-                box.Right + 12f, box.Y + (AppMarkSize - titleH) / 2f, titleW, 1.5f);
+                boxRect.Right + 12f, boxRect.Y + (IconBox - titleH) / 2f, titleW, spacing);
         }
 
         // Body rows: clipped to the viewport, translated by the scroll offset so

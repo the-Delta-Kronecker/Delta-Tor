@@ -134,7 +134,9 @@ public sealed partial class DrawerPanel
         Graphics g, float sy, float x, float iw, string title,
         string? trailing, Color trailingColor, Action? onTrailing, float top)
     {
-        var titleY = sy + 2f;
+        // With a trailing action Compose's Row is line+8 tall (the action's
+        // vertical 4 padding) and centers both texts, so they sit 4 lower.
+        var titleY = sy + (trailing != null ? 6f : 2f);
         using (var b = new SolidBrush(DeltaTorTheme.Muted))
             DrawUtil.DrawSpaced(g, title, _fLabel, b, x, titleY, iw, 1.6f);
         if (trailing == null) return;
@@ -142,10 +144,10 @@ public sealed partial class DrawerPanel
         var tw = DrawUtil.SpacedWidth(trailing, _fLabel, 1.1f);
         using (var b = new SolidBrush(trailingColor))
             DrawUtil.DrawSpaced(g, trailing, _fLabel, b,
-                x + iw - tw, titleY, tw + 2f, 1.1f);
+                x + iw - 8f - tw, titleY, tw + 2f, 1.1f);
         if (onTrailing != null)
             _scrollHits.Add((
-                new RectangleF(x + iw - 16f - tw, top + 2f, tw + 16f, _cardTitleLineH + 4f),
+                new RectangleF(x + iw - 16f - tw, top + 2f, tw + 16f, _cardTitleLineH + 8f),
                 onTrailing));
     }
 
@@ -164,12 +166,19 @@ public sealed partial class DrawerPanel
         public required string Desc;
         public bool On;
         public required Action Toggle;
-        public const float BtnW = 50f;
-        public const float BtnH = 26f;
+        public bool Switch;
+        public float BtnW;
+        public float BtnH;
     }
 
+    /// <summary>Android AutoRecoveryButton/RunMemoryButton row: divider, top
+    /// 12, title bodyLarge semibold, 3 gap, bodySmall description, ON/OFF pill
+    /// (14x8 padding, radius 12, Green hairline when on) or, with
+    /// <paramref name="switchStyle"/>, the 46x26 ToggleSwitch row used by
+    /// PROXY ONLY and CONNECTION LOG (padding top 4, bottom 2).</summary>
     private ToggleView MakeToggle(
-        float x, float w, float cy, string title, string desc, bool on, Action toggle)
+        float x, float w, float cy, string title, string desc, bool on, Action toggle,
+        bool switchStyle = false, float switchTopPad = 4f)
     {
         var v = new ToggleView
         {
@@ -177,46 +186,84 @@ public sealed partial class DrawerPanel
             Desc = desc,
             On = on,
             Toggle = toggle,
+            Switch = switchStyle,
             DivY = cy
         };
-        var rowY = cy + 13f;
-        v.DescSize = Wrap(desc, _fBody, w - 74f);
+        float rowY;
+        if (switchStyle)
+        {
+            v.BtnW = 46f;
+            v.BtnH = 26f;
+            rowY = cy + switchTopPad;
+        }
+        else
+        {
+            var labelW = Math.Max(
+                DrawUtil.SpacedWidth("ON", _fLabel, 1.2f),
+                DrawUtil.SpacedWidth("OFF", _fLabel, 1.2f));
+            v.BtnW = 14f + labelW + 14f;
+            v.BtnH = 8f + _labelLineH + 8f;
+            // The 1px DividerLine is a sibling above the row, so the row's
+            // top padding starts just below it.
+            rowY = cy + 1f + 12f;
+        }
+        v.DescSize = Wrap(desc, _fBody, w - v.BtnW - 12f);
         var colH = _rowLineH + 3f + v.DescSize.Height;
-        v.BtnX = x + w - ToggleView.BtnW;
-        v.BtnY = rowY + Math.Max(0f, (colH - ToggleView.BtnH) / 2f);
+        var rowH = Math.Max(colH, v.BtnH);
+        v.BtnX = x + w - v.BtnW;
+        v.BtnY = rowY + (rowH - v.BtnH) / 2f;
         v.TitleY = rowY;
         v.DescY = rowY + _rowLineH + 3f;
-        v.H = 13f + Math.Max(colH, ToggleView.BtnH) + 6f;
+        v.H = switchStyle
+            ? switchTopPad + rowH + 2f
+            : 1f + 12f + rowH + 4f;
         return v;
     }
 
     private void DrawToggle(Graphics g, ToggleView v, float x, float w, float sy, float top)
     {
-        using (var b = new SolidBrush(Color.FromArgb(153, DeltaTorTheme.BorderLight)))
-            g.FillRectangle(b, x, sy + v.DivY, w, 1f);
+        if (!v.Switch)
+            PaintGradientRule(g, x, sy + v.DivY, w);
         using (var b = new SolidBrush(DeltaTorTheme.Text))
-            DrawUtil.DrawSpaced(g, v.Title, _fRow, b, x, sy + v.TitleY, w, 0.3f);
+            DrawUtil.DrawSpaced(g, v.Title, _fRow, b, x, sy + v.TitleY, w - v.BtnW - 12f, 0.3f);
         DrawWrap(g, v.Desc, _fBody, DeltaTorTheme.Muted, x, sy + v.DescY, v.DescSize);
 
-        var btn = new RectangleF(v.BtnX, sy + v.BtnY, ToggleView.BtnW, ToggleView.BtnH);
-        using (var path = DrawUtil.RoundedRect(btn, 12f))
+        var btn = new RectangleF(v.BtnX, sy + v.BtnY, v.BtnW, v.BtnH);
+        if (v.Switch)
         {
-            if (v.On)
+            // ToggleSwitch: 46x26, pill radius, Accent when on else SurfaceAlt,
+            // AccentLight@0.4 / BorderLight hairline, 18dp knob at x=22 or 4,
+            // top 3.
+            using (var path = DrawUtil.RoundedRect(btn, 13f))
             {
-                using var fill = new SolidBrush(Color.FromArgb(46, DeltaTorTheme.Green));
+                using var fill = new SolidBrush(v.On ? DeltaTorTheme.Accent : DeltaTorTheme.SurfaceAlt);
                 g.FillPath(fill, path);
+                using var pen = new Pen(v.On
+                    ? Color.FromArgb(102, DeltaTorTheme.AccentLight)
+                    : DeltaTorTheme.BorderLight);
+                g.DrawPath(pen, path);
             }
-            else
-            {
-                using var fill = new SolidBrush(DeltaTorTheme.SurfaceAlt);
-                g.FillPath(fill, path);
-            }
+            var knobX = btn.X + (v.On ? 22f : 4f);
+            using var knob = new SolidBrush(v.On ? Color.White : DeltaTorTheme.Muted);
+            g.FillEllipse(knob, knobX, btn.Y + 3f, 18f, 18f);
         }
-        using (var b = new SolidBrush(v.On ? DeltaTorTheme.GreenLight : DeltaTorTheme.Muted))
-            DrawUtil.DrawSpacedCentered(g, v.On ? "ON" : "OFF", _fLabel, b, btn, 1.2f);
+        else
+        {
+            using (var path = DrawUtil.RoundedRect(btn, 12f))
+            {
+                using var fill = new SolidBrush(v.On
+                    ? Color.FromArgb(46, DeltaTorTheme.Green)
+                    : DeltaTorTheme.SurfaceAlt);
+                g.FillPath(fill, path);
+                using var pen = new Pen(v.On ? DeltaTorTheme.Green : DeltaTorTheme.BorderLight);
+                g.DrawPath(pen, path);
+            }
+            using (var b = new SolidBrush(v.On ? DeltaTorTheme.GreenLight : DeltaTorTheme.Muted))
+                DrawUtil.DrawSpacedCentered(g, v.On ? "ON" : "OFF", _fLabel, b, btn, 1.2f);
+        }
 
         _scrollHits.Add((
-            new RectangleF(v.BtnX, top + v.BtnY, ToggleView.BtnW, ToggleView.BtnH),
+            new RectangleF(v.BtnX, top + v.BtnY, v.BtnW, v.BtnH),
             v.Toggle));
     }
 
@@ -233,7 +280,7 @@ public sealed partial class DrawerPanel
         }
         else
         {
-            using var pen = new Pen(DeltaTorTheme.BorderLight);
+            using var pen = new Pen(DeltaTorTheme.Border);
             g.DrawPath(pen, path);
         }
         using var b = new SolidBrush(textColor);
@@ -260,14 +307,14 @@ public sealed partial class DrawerPanel
 
         var cy = CardPadY;
         var titleTop = cy;
-        cy += 2f + _cardTitleLineH + 4f + 4f;
+        cy += 2f + _cardTitleLineH + 2f;
 
         var tunRow = MakeToggle(x, iw, cy, "Tun Mode", TunDescription,
-            _connMode == Config.ModeTun, () => SetConnMode(Config.ModeTun));
+            _connMode == Config.ModeTun, () => SetConnMode(Config.ModeTun), true);
         cy += tunRow.H;
 
         var sysRow = MakeToggle(x, iw, cy, "System proxy", SystemProxyDescription,
-            _connMode == Config.ModeSystemProxy, () => SetConnMode(Config.ModeSystemProxy));
+            _connMode == Config.ModeSystemProxy, () => SetConnMode(Config.ModeSystemProxy), true);
         cy += sysRow.H;
 
         var cardH = cy + CardPadY;
@@ -325,7 +372,7 @@ public sealed partial class DrawerPanel
 
         var cy = CardPadY;
         var titleTop = cy;
-        cy += 2f + _cardTitleLineH + 4f;
+        cy += 2f + _cardTitleLineH + 2f;
 
         var ddH = 12f + _bodyLineH + 12f;
         var ddRel = cy;
@@ -419,33 +466,41 @@ public sealed partial class DrawerPanel
         flow.Add(cardH + CardGap, (g, sy) =>
         {
             CardBg(g, CardMargin, sy, w - CardMargin * 2f, cardH);
-            DrawCardTitle(g, sy + titleTop, x, iw, "Transport",
+            DrawCardTitle(g, sy + titleTop, x, iw, "TRANSPORT",
                 null, default, null, top + titleTop);
 
-            // CONNECT VIA dropdown (SettingsDropdown, MainActivity 3320).
+            // CONNECT VIA dropdown (SettingsDropdown, MainActivity 5331).
+            var expanded = _drop != null && _drop.Trigger == ddContent;
             var box = new RectangleF(x, sy + ddRel, iw, ddH);
             using (var path = DrawUtil.RoundedRect(box, 12f))
             {
                 using var fill = new SolidBrush(DeltaTorTheme.Surface);
                 g.FillPath(fill, path);
-                using var pen = new Pen(DeltaTorTheme.BorderLight);
+                using var pen = new Pen(expanded
+                    ? DeltaTorTheme.AccentLight
+                    : DeltaTorTheme.BorderLight);
                 g.DrawPath(pen, path);
             }
             const string label = "CONNECT VIA";
+            const float arrowBox = 9f;
             var ddTextY = sy + ddRel + (ddH - _bodyLineH) / 2f;
+            // Row CenterVertically: the smaller label line sits centered on
+            // the value's line box.
+            var ddLabelY = ddTextY + (_bodyLineH - _labelLineH) / 2f;
             using (var b = new SolidBrush(DeltaTorTheme.Muted))
-                DrawUtil.DrawSpaced(g, label, _fLabel, b, x + 14f, ddTextY, iw * 0.5f, 1.1f);
+                DrawUtil.DrawSpaced(g, label, _fLabel, b, x + 14f, ddLabelY, iw * 0.5f, 1.1f);
             var labelW = DrawUtil.SpacedWidth(label, _fLabel, 1.1f);
             var picked = TransportModes.FirstOrDefault(o => o.Value == mode).Label ?? mode;
             var value = DrawUtil.Ellipsize(picked, _fBodyBold, 0.2f,
-                iw - 28f - labelW - 16f - 8f);
+                iw - 28f - labelW - 8f - 8f - arrowBox);
             var valueW = DrawUtil.SpacedWidth(value, _fBodyBold, 0.2f);
             using (var b = new SolidBrush(DeltaTorTheme.Text))
                 DrawUtil.DrawSpaced(g, value, _fBodyBold, b,
-                    x + iw - 14f - 8f - 8f - valueW, ddTextY, valueW + 2f, 0.2f);
+                    x + iw - 14f - 8f - arrowBox - valueW, ddTextY, valueW + 2f, 0.2f);
             using (var b = new SolidBrush(DeltaTorTheme.AccentLight))
-                g.DrawString("▼", _fBody, b,
-                    x + iw - 14f - 8f, ddTextY, StringFormat.GenericTypographic);
+                DrawUtil.DrawSpacedCentered(g, expanded ? "\u25B2" : "\u25BC",
+                    _fArrow, b,
+                    new RectangleF(x + iw - 14f - arrowBox, sy + ddRel, arrowBox, ddH), 0f);
 
             DrawWrap(g, desc, _fBody, DeltaTorTheme.Muted,
                 x, sy + ddRel + ddH + descPad, descSize);
@@ -506,7 +561,7 @@ public sealed partial class DrawerPanel
 
         var cy = CardPadY;
         var titleTop = cy;
-        cy += 2f + _cardTitleLineH + 4f;
+        cy += 2f + _cardTitleLineH + 2f;
 
         var rows = new List<(float RelY, string Choice, bool On, bool Only, int Position)>();
         // Shown in stagger order: the transport at the top starts first and each one
@@ -527,7 +582,8 @@ public sealed partial class DrawerPanel
             "first gets the network to itself, and the next only starts if it has not " +
             "reached 100% by then.";
         var footSize = Wrap(footText, _fBody, iw);
-        cy += footSize.Height;
+        // Text(padding(top = 6.dp)) under the racer rows.
+        cy += 6f + footSize.Height;
 
         var cardH = cy + CardPadY;
 
@@ -555,26 +611,29 @@ public sealed partial class DrawerPanel
                 if (on)
                 {
                     using var b = new SolidBrush(Color.White);
-                    g.DrawString("✓", _fLabel, b,
-                        check.X + 3f, check.Y + (18f - _labelLineH) / 2f);
+                    DrawUtil.DrawSpacedCentered(g, "✓", _fLabel, b, check, 0f);
                 }
                 // The position number is the stagger order: 1 is the transport that
-                // starts at once. Shown only for ticked rows.
+                // starts at once. Shown only for ticked rows, in a fixed 18dp slot.
                 var nameX = check.Right + 12f;
                 if (on)
                 {
                     using var b = new SolidBrush(DeltaTorTheme.AccentLight);
                     DrawUtil.DrawSpaced(g, position + ".", _fLabel, b,
-                        nameX, rowY + (rowH - _labelLineH) / 2f, 20f, 0.2f);
+                        nameX, rowY + (rowH - _labelLineH) / 2f, 18f, 0.2f);
                 }
+                var onlyW = only
+                    ? DrawUtil.SpacedWidth("only one left", _fLabel, 0.6f)
+                    : 0f;
+                var choiceX = on ? nameX + 18f : nameX;
+                var choiceMaxW = x + iw - 6f - (only ? onlyW + 8f : 0f) - choiceX;
                 using (var b = new SolidBrush(on ? DeltaTorTheme.Text : DeltaTorTheme.Muted))
                     DrawUtil.DrawSpaced(g, choice.ToUpperInvariant(), _fLabel, b,
-                        nameX + 20f, rowY + (rowH - _labelLineH) / 2f,
-                        iw - 56f - 80f, 1.2f);
+                        choiceX, rowY + (rowH - _labelLineH) / 2f,
+                        choiceMaxW, 1.2f);
                 if (only)
                 {
                     using var b = new SolidBrush(DeltaTorTheme.Amber);
-                    var onlyW = DrawUtil.SpacedWidth("only one left", _fLabel, 0.6f);
                     DrawUtil.DrawSpaced(g, "only one left", _fLabel, b,
                         x + iw - 6f - onlyW, rowY + (rowH - _labelLineH) / 2f,
                         onlyW + 2f, 0.6f);
@@ -620,17 +679,19 @@ public sealed partial class DrawerPanel
 
         var cy = CardPadY;
         var titleTop = cy;
-        cy += 2f + _cardTitleLineH + 4f + 4f;
+        // CardTitle (line+4) then the field's 4dp top padding.
+        cy += 2f + _cardTitleLineH + 2f + 4f;
 
         var boxRel = cy;
         var boxH = _monoLineH * 5f + 8f;
-        cy += boxH + 4f;
+        // Field bottom padding 4 + the hint's top padding 4.
+        cy += boxH + 8f;
 
         var count = _customBridges.Split('\n').Count(
             l => l.Trim().Length > 0 && !l.TrimStart().StartsWith('#'));
         var hint = count == 0
             ? "No bridges yet — paste at least one line."
-            : $"{count} bridge line(s)";
+            : $"{count} bridge line(s) form.saved";
         var hintColor = count == 0 ? DeltaTorTheme.Amber : DeltaTorTheme.Green;
         var hintRel = cy;
         cy += _labelLineH;
@@ -666,7 +727,7 @@ public sealed partial class DrawerPanel
             Visible = false,
             Text = _customBridges,
             PlaceholderText =
-                "snowflake 192.0.2.3:80 FINGERPRINT url=...\nobfs4 1.2.3.4:443 FINGERPRINT cert=..."
+                "snowflake 192.0.2.3:80 FINGERPRINT url=... \nobfs4 1.2.3.4:443 FINGERPRINT cert=..."
         };
         _customBox.WheelToDrawer = OnMouseWheel;
         _customBox.TextChanged += (_, _) =>
@@ -697,7 +758,7 @@ public sealed partial class DrawerPanel
 
         var cy = CardPadY;
         var titleTop = cy;
-        cy += 2f + _cardTitleLineH + 4f + 4f;
+        cy += 2f + _cardTitleLineH + 2f;
 
         var proxyRow = MakeToggle(x, iw, cy,
             "No VPN and System Proxy", ProxyDescription,
@@ -708,7 +769,7 @@ public sealed partial class DrawerPanel
                 Config.ProxyOnlyMode = _proxyOnly;
                 MarkDirty();
                 Invalidate();
-            });
+            }, true);
         cy += proxyRow.H;
 
         // The endpoint block below is drawn whether or not Tor is up yet:
@@ -733,8 +794,12 @@ public sealed partial class DrawerPanel
             cy += 1f + 12f;
 
             endpoint = AppState.State.SocksEndpoint;
-            shown = endpoint.Length > 0 ? StripScheme(endpoint) : $"127.0.0.1:{Config.ProxyPort}";
-            copyTarget = shown;
+            shown = endpoint.Length > 0
+                ? endpoint
+                : $"socks5://127.0.0.1:{Config.ProxyPort}";
+            copyTarget = endpoint.Length > 0
+                ? endpoint
+                : $"127.0.0.1:{Config.ProxyPort}";
 
             epRel = cy;
             cy += _monoBigLineH + 4f;
@@ -747,6 +812,8 @@ public sealed partial class DrawerPanel
             cy += liveSize.Height;
             cy += 6f;
 
+            // Spacer 6 + the apps Text's own top padding 6.
+            cy += 6f;
             appsSize = Wrap(appsText, _fBody, iw);
             appsRel = cy;
             cy += appsSize.Height;
@@ -771,8 +838,7 @@ public sealed partial class DrawerPanel
             DrawToggle(g, proxyRow, x, iw, sy, top);
             if (!showEndpoint) return;
 
-            using (var b = new SolidBrush(Color.FromArgb(153, DeltaTorTheme.BorderLight)))
-                g.FillRectangle(b, x, sy + divRel, iw, 1f);
+            PaintGradientRule(g, x, sy + divRel, iw);
 
             using var epBrush = new SolidBrush(
                 endpoint.Length > 0 ? DeltaTorTheme.Green : DeltaTorTheme.Muted);
@@ -824,13 +890,16 @@ public sealed partial class DrawerPanel
 
         var cy = CardPadY;
         var titleTop = cy;
-        cy += 2f + _cardTitleLineH + 4f;
+        // CardTitle with a trailing action is line+12 tall (the action's
+        // vertical padding), then the description's own 4dp top padding.
+        cy += 2f + _cardTitleLineH + 8f + 2f;
 
         const string descText =
             "Opens the torrc template in Notepad. Edit and save — bridges and " +
             "pluggable transports are appended automatically, applied on next connect.";
         var descSize = Wrap(descText, _fBody, iw);
-        cy += 4f + descSize.Height + 8f;
+        var descRel = cy + 4f;
+        cy += 4f + descSize.Height + 4f;
 
         var pillW = 16f + DrawUtil.SpacedWidth("OPEN IN NOTEPAD", _fLabel, 1.2f) + 16f;
         var pillH = 10f + _labelLineH + 10f;
@@ -855,7 +924,7 @@ public sealed partial class DrawerPanel
                 }, top + titleTop);
 
             DrawWrap(g, descText, _fBody, DeltaTorTheme.Muted,
-                x, sy + titleTop + 2f + _cardTitleLineH + 4f + 4f, descSize);
+                x, sy + descRel, descSize);
 
             var pillRect = new RectangleF(x, sy + pillRel, pillW, pillH);
             using (var path = DrawUtil.RoundedRect(pillRect, 12f))
@@ -908,7 +977,9 @@ public sealed partial class DrawerPanel
         var top = flow.Y;
         var bs = AppState.BridgeState;
 
-        var cy = CardPadY;
+        // BridgeCard uses 14dp vertical padding, not SettingsCard's 8.
+        const float padY = 14f;
+        var cy = padY;
         var titleRowH = _labelLineH + 12f;
         var titleY = cy + (titleRowH - _labelLineH) / 2f;
 
@@ -931,8 +1002,8 @@ public sealed partial class DrawerPanel
         cy += titleRowH + 12f;
 
         var stat1Rel = cy;
-        var stat2Rel = cy + (_statLineH + 3f + _labelLineH + 2f + _tinyLineH) + 12f;
-        cy = stat2Rel + (_statLineH + 3f + _labelLineH + 2f + _tinyLineH) + 12f;
+        var stat2Rel = cy + (_statLineH + 3f + _labelLineH + 2f + _statMemLineH) + 12f;
+        cy = stat2Rel + (_statLineH + 3f + _labelLineH + 2f + _statMemLineH) + 12f;
 
         var failed = bs.Error != null;
         var statusLine = failed
@@ -942,21 +1013,22 @@ public sealed partial class DrawerPanel
         var statusRel = cy;
         cy += statusSize.Height;
 
-        var cardH = cy + CardPadY;
+        var cardH = cy + padY;
         var cellW = (iw - 2f) / 3f;
-        var blockH = _statLineH + 3f + _labelLineH + 2f + _tinyLineH;
+        var blockH = _statLineH + 3f + _labelLineH + 2f + _statMemLineH;
 
+        // Same grouping and order as BridgeCard (MainActivity 3358).
         var row1 = new (string Label, int Count, int Mem, Color Dot)[]
         {
-            ("VANILLA", bs.Vanilla, MemOf(bs, ParallelTorManager.TransportVanilla), DeltaTorTheme.Accent),
-            ("OBFS4", bs.Obfs4, MemOf(bs, ParallelTorManager.TransportObfs4), DeltaTorTheme.Green),
-            ("WEBTUNNEL", bs.Webtunnel, MemOf(bs, ParallelTorManager.TransportWebtunnel), DeltaTorTheme.Amber)
+            ("COMBINED-BRIDGE", bs.Combined, MemOf(bs, ParallelTorManager.TransportCombined), DeltaTorTheme.AmberLight),
+            ("FRESH", bs.Fresh, MemOf(bs, ParallelTorManager.TransportFresh), DeltaTorTheme.GreenLight),
+            ("VANILLA", bs.Vanilla, MemOf(bs, ParallelTorManager.TransportVanilla), DeltaTorTheme.Accent)
         };
         var row2 = new (string Label, int Count, int Mem, Color Dot)[]
         {
-            ("SNOWFLAKE", bs.Snowflake, MemOf(bs, ParallelTorManager.TransportSnowflake), DeltaTorTheme.AccentSoft),
-            ("FRESH", bs.Fresh, MemOf(bs, ParallelTorManager.TransportFresh), DeltaTorTheme.GreenLight),
-            ("COMBINED-BRIDGE", bs.Combined, MemOf(bs, ParallelTorManager.TransportCombined), DeltaTorTheme.AmberLight)
+            ("OBFS4", bs.Obfs4, MemOf(bs, ParallelTorManager.TransportObfs4), DeltaTorTheme.Green),
+            ("WEBTUNNEL", bs.Webtunnel, MemOf(bs, ParallelTorManager.TransportWebtunnel), DeltaTorTheme.Amber),
+            ("SNOWFLAKE", bs.Snowflake, MemOf(bs, ParallelTorManager.TransportSnowflake), DeltaTorTheme.AccentSoft)
         };
 
         flow.Add(cardH + CardGap, (g, sy) =>
@@ -1031,13 +1103,14 @@ public sealed partial class DrawerPanel
                     new RectangleF(cx, rowY + _statLineH + 3f, cellW, _labelLineH), 1f);
             using (var b = new SolidBrush(
                 mem > 0 ? DeltaTorTheme.GreenLight : DeltaTorTheme.Muted))
-                DrawUtil.DrawSpacedCentered(g, $"{mem} mem", _fTiny, b,
+                DrawUtil.DrawSpacedCentered(g, $"{mem} mem", _fStatMem, b,
                     new RectangleF(cx, rowY + _statLineH + 3f + _labelLineH + 2f,
-                        cellW, _tinyLineH), 0.5f);
+                        cellW, _statMemLineH), 0.5f);
             if (i > 0)
             {
                 using var b = new SolidBrush(DeltaTorTheme.Border);
-                g.FillRectangle(b, cx - 1f, rowY + (blockH - 30f) / 2f, 1f, 30f);
+                // CellDivider is a 30dp Box in a top-aligned Row.
+                g.FillRectangle(b, cx - 1f, rowY, 1f, 30f);
             }
         }
     }
@@ -1091,7 +1164,8 @@ public sealed partial class DrawerPanel
 
         var cy = CardPadY;
         var titleTop = cy;
-        cy += 2f + _cardTitleLineH + 4f;
+        // CardTitle with a trailing action is line+12 tall.
+        cy += 2f + _cardTitleLineH + 8f + 2f;
 
         const string desc = "Every Tor line of a connect is written to the logs folder " +
             "next to DeltaTor.exe: one subfolder per transport and one file per day.";
@@ -1099,11 +1173,15 @@ public sealed partial class DrawerPanel
         var descRel = cy;
         cy += descSize.Height + 10f;
 
+        // DividerLine, then the row's 10dp top padding (2dp below).
+        var divRel = cy;
+        cy += 1f;
+
         var recDesc = _loggingOn
             ? "Recording. Lines are appended while the app is open; turn it off " +
               "to stop writing."
             : "Nothing is being recorded. Turn this on to save the log to disk.";
-        var recRow = MakeToggle(x, iw, cy + 6f,
+        var recRow = MakeToggle(x, iw, cy,
             "Record the log", recDesc,
             _loggingOn,
             () =>
@@ -1113,8 +1191,8 @@ public sealed partial class DrawerPanel
                 AppLog.Enabled = _loggingOn;
                 MarkDirty();
                 Invalidate();
-            });
-        cy += 6f + recRow.H;
+            }, true, 10f);
+        cy += recRow.H;
 
         var pathRel = cy + 4f;
         cy += _tinyLineH + 4f;
@@ -1129,6 +1207,7 @@ public sealed partial class DrawerPanel
                 OpenLogsFolder, top + titleTop);
 
             DrawWrap(g, desc, _fBody, DeltaTorTheme.Muted, x, sy + descRel, descSize);
+            PaintGradientRule(g, x, sy + divRel, iw);
             DrawToggle(g, recRow, x, iw, sy, top);
 
             using var b = new SolidBrush(Color.FromArgb(120, DeltaTorTheme.Muted));

@@ -29,10 +29,13 @@ public sealed class TransportSheet : Form
     /// <summary>Set when a row is picked; the caller reads this.</summary>
     public string PickedMode { get; private set; } = "";
 
+    // labelLarge (14sp) with 1.6 tracking; this title used to be a 10f label,
+    // a size the Android sheet never uses.
     private readonly Font _titleFont =
-        new(DeltaTorTheme.FontFamilyName, 10f, FontStyle.Bold);
+        new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold);
+    // labelSmall (10sp bold), the Muted subtitle under the title.
     private readonly Font _subFont =
-        new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.SmallPt, FontStyle.Regular);
+        new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold);
     private readonly Font _nameFont =
         new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Regular);
     private readonly Font _nameBoldFont =
@@ -143,17 +146,21 @@ public sealed class TransportSheet : Form
 
         var modes = DrawerPanel.GetTransportModes(); // Use the same list as the drawer
         var y = 0f;
-        foreach (var (value, label) in modes)
+        for (var i = 0; i < modes.Length; i++)
         {
-            _nodes.Add(new Node(y, RowHeight(), value, label, value == CurrentMode));
-            y += RowHeight();
+            var (value, label) = modes[i];
+            _nodes.Add(new Node(y, RowHeightPx, value, label, value == CurrentMode));
+            // Each non-last row is followed by its own 1dp DividerLine
+            // (a sibling of the Row in Android, not inside it).
+            y += RowHeightPx + (i < modes.Length - 1 ? 1f : 0f);
         }
         _contentH = y;
         _scroll = Math.Clamp(_scroll, 0f, Math.Max(0f, _contentH - ListHeight));
     }
 
-    private float RowHeight() =>
-        14f + _nameH + 14f;
+    // Android: 14dp vertical padding above and below a bodyMedium line
+    // (lineHeight 20sp), so a row is 48dp tall.
+    private const float RowHeightPx = 48f;
 
 
     // ---- input --------------------------------------------------------------
@@ -289,17 +296,30 @@ public sealed class TransportSheet : Form
         // with 1px Accent border for the active one.
         bool isFirst = node == _nodes[0];
         bool isLast = node == _nodes[^1];
+        // Android rounds only the list's outer corners: 12dp on the first
+        // row's top and the last row's bottom, square everywhere between.
+        using (var rowPath = RowPath(new RectangleF(x, rowY, rowW, node.H), 12f,
+                   isFirst, isLast))
+        {
+            if (node.Selected)
+            {
+                using (var wash = new SolidBrush(Color.FromArgb(0x2E, DeltaTorTheme.Accent)))
+                    g.FillPath(wash, rowPath);
+            }
+            else
+            {
+                using (var fill = new SolidBrush(DeltaTorTheme.Surface))
+                    g.FillPath(fill, rowPath);
+            }
+        }
+
         if (node.Selected)
         {
-            using (var wash = new SolidBrush(Color.FromArgb(0x2E, DeltaTorTheme.Accent)))
-                g.FillRectangle(wash, x, rowY, rowW, node.H);
-            using (var edge = new Pen(DeltaTorTheme.Accent))
-                g.DrawRectangle(edge, x, rowY, rowW - 1f, node.H - 1f);
-        }
-        else
-        {
-            using (var fill = new SolidBrush(DeltaTorTheme.Surface))
-                g.FillRectangle(fill, x, rowY, rowW, node.H);
+            using var edgePath = RowPath(
+                new RectangleF(x + 0.5f, rowY + 0.5f, rowW - 1f, node.H - 1f), 12f,
+                isFirst, isLast);
+            using var edge = new Pen(DeltaTorTheme.Accent);
+            g.DrawPath(edge, edgePath);
         }
 
         // Left-aligned label (Android: Modifier.weight(1f) on Text in a Row).
@@ -330,7 +350,7 @@ public sealed class TransportSheet : Form
         // transparent → Border → transparent.
         if (node != _nodes[^1])
         {
-            var divY = rowY + node.H - 0.5f;
+            var divY = rowY + node.H;
             using var divBrush = new System.Drawing.Drawing2D.LinearGradientBrush(
                 new RectangleF(x, divY, rowW, 1f),
                 Color.Transparent, Color.Transparent, 0f);
@@ -341,5 +361,42 @@ public sealed class TransportSheet : Form
             };
             g.FillRectangle(divBrush, x, divY, rowW, 1f);
         }
+    }
+
+    /// <summary>A rectangle whose top and/or bottom corners are rounded, for the
+    /// list's first and last rows (Compose's per-corner RoundedCornerShape).</summary>
+    private static GraphicsPath RowPath(
+        RectangleF r, float radius, bool roundTop, bool roundBottom)
+    {
+        var path = new GraphicsPath();
+        var d = Math.Min(radius, Math.Min(r.Width, r.Height) / 2f);
+        if (d <= 0f)
+        {
+            path.AddRectangle(r);
+            return path;
+        }
+
+        if (roundTop)
+        {
+            path.AddArc(r.X, r.Y, d * 2f, d * 2f, 180f, 90f);
+            path.AddArc(r.Right - d * 2f, r.Y, d * 2f, d * 2f, 270f, 90f);
+        }
+        else
+        {
+            path.AddLine(r.X, r.Y, r.Right, r.Y);
+        }
+
+        if (roundBottom)
+        {
+            path.AddArc(r.Right - d * 2f, r.Bottom - d * 2f, d * 2f, d * 2f, 0f, 90f);
+            path.AddArc(r.X, r.Bottom - d * 2f, d * 2f, d * 2f, 90f, 90f);
+        }
+        else
+        {
+            path.AddLine(r.Right, r.Bottom, r.X, r.Bottom);
+        }
+
+        path.CloseFigure();
+        return path;
     }
 }

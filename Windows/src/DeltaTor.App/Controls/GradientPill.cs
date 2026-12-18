@@ -14,6 +14,7 @@ public sealed class GradientPill : Control
     private bool _telegramIcon;
     private float _labelPt = DeltaTorTheme.BodyPt;
     private float _radius = 20f;
+    private bool _flatFill;
 
     public GradientPill()
     {
@@ -79,6 +80,14 @@ public sealed class GradientPill : Control
         set { _telegramIcon = value; Invalidate(); }
     }
 
+    /// <summary>Fill with plain Surface instead of the Surface→SurfaceAlt
+    /// gradient (Android's TelegramPill).</summary>
+    public bool FlatFill
+    {
+        get => _flatFill;
+        set { _flatFill = value; Invalidate(); }
+    }
+
     protected override void OnMouseClick(MouseEventArgs e)
     {
         base.OnMouseClick(e);
@@ -109,19 +118,27 @@ public sealed class GradientPill : Control
         var radius = Math.Min(_radius, Height / 2f);
 
         using var path = DrawUtil.RoundedRect(rect, radius);
-        Color from, to;
-        if (_filled)
+        if (_flatFill)
         {
-            from = DeltaTorTheme.AccentSoft;
-            to = DeltaTorTheme.Accent;
+            using var fill = new SolidBrush(DeltaTorTheme.Surface);
+            g.FillPath(fill, path);
         }
         else
         {
-            from = DeltaTorTheme.Surface;
-            to = DeltaTorTheme.SurfaceAlt;
-        }
-        using (var brush = new System.Drawing.Drawing2D.LinearGradientBrush(rect, from, to, 0f))
+            Color from, to;
+            if (_filled)
+            {
+                from = DeltaTorTheme.AccentSoft;
+                to = DeltaTorTheme.Accent;
+            }
+            else
+            {
+                from = DeltaTorTheme.Surface;
+                to = DeltaTorTheme.SurfaceAlt;
+            }
+            using var brush = new System.Drawing.Drawing2D.LinearGradientBrush(rect, from, to, 0f);
             g.FillPath(brush, path);
+        }
 
         if (_showBorder)
         {
@@ -140,7 +157,9 @@ public sealed class GradientPill : Control
                 : DeltaTorTheme.Text;
 
         using var font = new Font(DeltaTorTheme.FontFamilyName, _labelPt, FontStyle.Bold);
-        var spacing = Height * (1.2f / 40f);
+        // GradientPill and TelegramPill both pin 1.2sp tracking (MainActivity
+        // 3167 and 1842), whatever the pill's height.
+        const float spacing = 1.2f;
         var inner = new RectangleF(rect.X + 6f, rect.Y, rect.Width - 12f, rect.Height);
 
         if (_telegramIcon)
@@ -148,7 +167,7 @@ public sealed class GradientPill : Control
             // Icon + label as one centred group: measure the label, offset both so
             // the pair sits in the middle rather than the label alone.
             var labelW = DrawUtil.SpacedWidth(_label, font, spacing);
-            const float icon = 15f;
+            const float icon = 16f;
             const float gap = 8f;
             var total = icon + gap + labelW;
             var startX = rect.X + (rect.Width - total) / 2f;
@@ -160,11 +179,11 @@ public sealed class GradientPill : Control
                 plane.AddPolygon(new[]
                 {
                     new PointF(x + icon * 0.06f, y + icon * 0.44f),
-                    new PointF(x + icon * 0.94f, y + icon * 0.06f),
-                    new PointF(x + icon * 0.72f, y + icon * 0.96f),
+                    new PointF(x + icon * 0.94f, y + icon * 0.08f),
+                    new PointF(x + icon * 0.74f, y + icon * 0.94f),
                     new PointF(x + icon * 0.50f, y + icon * 0.62f),
-                    new PointF(x + icon * 0.33f, y + icon * 0.82f),
-                    new PointF(x + icon * 0.33f, y + icon * 0.60f)
+                    new PointF(x + icon * 0.34f, y + icon * 0.80f),
+                    new PointF(x + icon * 0.34f, y + icon * 0.60f)
                 });
                 using var brush = new SolidBrush(Color.FromArgb(0xFF, 0x29, 0xB6, 0xF6));
                 g.FillPath(brush, plane);

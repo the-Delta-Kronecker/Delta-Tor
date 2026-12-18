@@ -17,6 +17,10 @@ namespace DeltaTor.App;
 /// 30% and stopped there would look broken, and 30% is the finish line for these
 /// attempts, not a threshold to cross.
 ///
+/// Android draws this as a full-screen centered column (WarmupScreen 735); this
+/// keeps the app's dialog card but lays out the same centered column with the
+/// same copy, gaps, fonts and colours.
+///
 /// Everything it says comes from <see cref="WarmupStrings"/> in the language
 /// picked at startup, so the check explains itself in the language the user chose.
 ///
@@ -25,18 +29,21 @@ namespace DeltaTor.App;
 /// </summary>
 public sealed class WarmupDialog : CardForm
 {
-    private readonly GradientPill _start;
+    private readonly NoticeButton _start;
+    private readonly Font _counterFont =
+        new(DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold);
 
     private const int DialogWidth = 440;
+    private const int SidePad = 28;
     private const int BarHeight = 6;
-    private const int RowHeight = 30;
     private const int MaxRows = 4;
+    private const int StartButtonHeight = 40;
 
     /// <summary>The percentage a bar is drawn against: reaching it fills the bar.</summary>
     private static readonly int FullAt = FirstRunWarmup.StopPercent;
 
     /// <summary>The copy for the language picked at startup.</summary>
-    private static WarmupStrings S => WarmupStrings.For(Config.Language);
+    private static WarmupStrings S => WarmupStrings.For(Config.Language ?? "");
 
     private bool _started;
     private bool _finished;
@@ -45,14 +52,11 @@ public sealed class WarmupDialog : CardForm
     private int _percent;
     private readonly List<(string Name, int Percent)> _transports = new();
 
-    private int _textTop;
-    private int _durationTop;
-    private int _counterTop;
+    private Rectangle _titleRect, _leadRect, _whyRect, _durationRect, _counterRect;
     private int _rowsTop;
-    private int _buttonsTop;
+    private int _rowHeight;
 
-    /// <summary>Line height allowed for the attempt counter above the bars.</summary>
-    private const int CounterLineH = 22;
+    private bool Rtl => Config.Language == Config.LanguagePersian;
 
     public WarmupDialog()
     {
@@ -63,12 +67,18 @@ public sealed class WarmupDialog : CardForm
         // screen instead.
         StartPosition = FormStartPosition.CenterScreen;
 
-        _start = new GradientPill
+        // Android's Material Button: accent fill, dark content (#001611),
+        // 40dp tall, fully rounded, labelMedium bold with 1.4 tracking.
+        _start = new NoticeButton
         {
-            Filled = true,
-            Radius = 13,
+            Primary = true,
             Label = S.Start,
-            ShowBorder = false
+            Rtl = Rtl,
+            Radius = StartButtonHeight / 2f,
+            LabelPt = DeltaTorTheme.SmallPt,
+            LetterSpacing = 1.4f,
+            PrimaryLabelColor = DeltaTorTheme.OnSecondary,
+            Height = StartButtonHeight
         };
         Controls.Add(_start);
         _start.Clicked += (_, _) => Begin();
@@ -91,6 +101,10 @@ public sealed class WarmupDialog : CardForm
         Rebuild();
     }
 
+    // Android's screen runs edge to edge with 28dp side padding; the card uses
+    // the same inset on top and bottom.
+    protected override int BottomPad => SidePad;
+
     /// <summary>Start the check and switch the window into its running shape.</summary>
     private void Begin()
     {
@@ -98,7 +112,7 @@ public sealed class WarmupDialog : CardForm
         _started = true;
         _start.Visible = false;
         _ = BridgeRace.RunFirstRunWarmupAsync();
-        Layout();
+        Relayout();
         Invalidate();
     }
 
@@ -111,6 +125,7 @@ public sealed class WarmupDialog : CardForm
             {
                 if (IsDisposed) return;
                 ReadState();
+                Relayout();
                 Invalidate();
                 // The check is over: the window has nothing left to report, and the
                 // app is idle so the user can connect. Close rather than sit there
@@ -144,7 +159,7 @@ public sealed class WarmupDialog : CardForm
     {
         base.OnLoad(e);
         ReadState();
-        Layout();
+        Relayout();
         // No owner to centre on: this runs before the main window exists, and
         // StartPosition = CenterScreen has already placed it.
         Activate();
@@ -152,185 +167,165 @@ public sealed class WarmupDialog : CardForm
 
     private void Rebuild()
     {
-        Layout();
+        Relayout();
     }
 
     /// <summary>
-    /// Where each block ends, so the rows and the buttons can follow in order.
-    ///
-    /// Every element the paint pass draws is measured here, in the same order and
-    /// with the same fonts: the body lines, then the duration line under them, then
-    /// the attempt counter, then the bars. Measuring only the body -- as this used
-    /// to -- left the duration line and the counter starting at the same y as the
-    /// last body line, which is the overlap that made the text look scrambled.
+    /// Lay out the centered column exactly in the Android screen's order:
+    /// title, 14, lead, 10, why, 6, duration, then either the 28-gap and START
+    /// button when idle, or the 26-gap, attempt counter, 10-gap and transport
+    /// rows while running.
     /// </summary>
-    private void MeasureText(int width)
+    private void Relayout()
     {
-        using var body = new Font(
-            DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Regular);
-        using var small = new Font(
-            DeltaTorTheme.FontFamilyName, DeltaTorTheme.SmallPt, FontStyle.Regular);
-        var innerW = width - Pad * 2;
+        var width = DialogWidth;
+        var innerW = width - SidePad * 2;
+        var rtl = Rtl;
+        var y = SidePad;
 
-        _textTop = Pad + 40;
-        var h = 0f;
-        foreach (var line in BodyLines())
-            h += Measure(line, body, innerW).Height + 4f;
+        var title = _started ? S.RunningTitle : S.Title;
+        var titleH = MeasureCentered(title, DeltaTorTheme.Caption, innerW, rtl).Height;
+        _titleRect = new Rectangle(SidePad, y, innerW, titleH);
+        y += titleH + 14;
 
-        // Duration line sits a few pixels under the body.
-        _durationTop = _textTop + (int)h + 6;
-        var durationH = Measure(S.Duration, small, innerW).Height;
+        var leadH = MeasureCentered(S.Lead, DeltaTorTheme.Body, innerW, rtl).Height;
+        _leadRect = new Rectangle(SidePad, y, innerW, leadH);
+        y += leadH + 10;
 
-        // The counter is its own line below that; kept clear of both.
-        _counterTop = _durationTop + (int)durationH + 16;
-        _rowsTop = _counterTop + CounterLineH + 4;
+        var whyH = MeasureCentered(S.Why, DeltaTorTheme.Small, innerW, rtl).Height;
+        _whyRect = new Rectangle(SidePad, y, innerW, whyH);
+        y += whyH + 6;
 
-        var rows = _started ? MaxRows : 0;
-        _buttonsTop = _rowsTop + RowHeight * rows + 24;
+        var durationH = MeasureCentered(S.Duration, DeltaTorTheme.Small, innerW, rtl).Height;
+        _durationRect = new Rectangle(SidePad, y, innerW, durationH);
+        y += durationH;
+
+        if (!_started)
+        {
+            y += 28;
+            using var startFont = new Font(
+                DeltaTorTheme.FontFamilyName, DeltaTorTheme.SmallPt, FontStyle.Bold);
+            var textW = TextRenderer.MeasureText(S.Start, startFont, Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+            var startW = Math.Max(58, textW + 48);
+            _start.SetBounds(SidePad + (innerW - startW) / 2, y, startW, StartButtonHeight);
+            y += StartButtonHeight;
+        }
+        else
+        {
+            y += 26;
+            var counterH = MeasureCentered(CounterText(), _counterFont, innerW, rtl).Height;
+            _counterRect = new Rectangle(SidePad, y, innerW, counterH);
+            y += counterH + 10;
+
+            _rowHeight = Measure("Ag", DeltaTorTheme.Small, innerW).Height + 10;
+            _rowsTop = y;
+            var rows = Math.Min(MaxRows, _transports.Count);
+            y += _rowHeight * rows;
+        }
+
+        FinishLayout(width, y);
     }
 
-    private void Layout()
-    {
-        MeasureText(DialogWidth);
-        PlaceFull(_start, _buttonsTop, DialogWidth);
-        FinishLayout(DialogWidth, _buttonsTop + ButtonHeight);
-    }
-
-    /// <summary>
-    /// What the window says, once. Short lines rather than one paragraph: this is
-    /// the first thing a new user reads, and a wall of text reads as a warning.
-    ///
-    /// Worded from the language picked at startup (<see cref="Config.Language"/>),
-    /// like the notices, so the check is explained in the language the user chose
-    /// rather than in English by default.
-    /// </summary>
-    private string[] BodyLines() => _started
-        ? new[] { S.RunningLead, S.RunningWhy }
-        : new[] { S.Lead, S.Why };
-
-    // Warmup shows the DeltaTor mark in its own top-left corner, like every
-    // other startup card — the mark is the app's identity on all of them.
-    protected override void DrawAppMark(Graphics g)
-    {
-        using (var path = DrawUtil.RoundedRect(AppMarkRect, AppMarkSize / 2f))
-        using (var fill = new SolidBrush(Color.FromArgb(41, DeltaTorTheme.Accent)))
-            g.FillPath(fill, path);
-        Icons.AppIcon(g, AppMarkRect, DeltaTorTheme.AccentLight);
-    }
+    private string CounterText() => _round > 0
+        ? S.Attempt.Replace("{round}", _round.ToString()).Replace("{total}", _total.ToString())
+        : S.Starting;
 
     protected override void PaintCard(Graphics g)
     {
-        var innerW = Width - Pad * 2;
+        var rtl = Rtl;
 
-        // The app mark's own box in the top-left corner, carrying the title.
-        var box = new RectangleF(AppMarkRect.X, AppMarkRect.Y, AppMarkRect.Width, AppMarkRect.Height);
-
-        var rtl = Config.Language == Config.LanguagePersian;
-        using (var titleFont = new Font(
-            DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold))
+        var title = _started ? S.RunningTitle : S.Title;
         using (var brush = new SolidBrush(DeltaTorTheme.AccentLight))
-        {
-            DrawUtil.DrawSpaced(g, _started ? S.RunningTitle : S.Title,
-                titleFont, brush, box.Right + 12f, box.Y + 9f, innerW - AppMarkSize - 12f, 1.5f);
-        }
+            DrawUtil.DrawSpacedCentered(g, title, DeltaTorTheme.Caption, brush,
+                _titleRect, rtl ? 0f : 1.5f);
 
-        using (var body = new Font(
-            DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Regular))
-        using (var small = new Font(
-            DeltaTorTheme.FontFamilyName, DeltaTorTheme.SmallPt, FontStyle.Regular))
-        {
-            var lift = (float)_textTop;
-            foreach (var line in BodyLines())
-            {
-                var size = Measure(line, body, innerW);
-                Draw(g, line, body,
-                    new Rectangle(Pad, (int)lift, innerW, (int)MathF.Ceiling(size.Height)),
-                    DeltaTorTheme.Muted);
-                lift += size.Height + 4f;
-            }
-
-            // The promise the dialog leads with: the check itself is the reason
-            // the first real connect is fast, and it costs about a minute.
-            var durationSize = Measure(S.Duration, small, innerW);
-            Draw(g, S.Duration, small,
-                new Rectangle(Pad, _durationTop, innerW, (int)MathF.Ceiling(durationSize.Height)),
-                DeltaTorTheme.AccentSoft);
-        }
+        DrawCentered(g, S.Lead, DeltaTorTheme.Body, _leadRect, DeltaTorTheme.Text, rtl);
+        DrawCentered(g, S.Why, DeltaTorTheme.Small, _whyRect, DeltaTorTheme.Muted, rtl);
+        DrawCentered(g, S.Duration, DeltaTorTheme.Small, _durationRect,
+            DeltaTorTheme.AccentSoft, rtl);
 
         if (!_started) return;
 
-        // Attempt counter, then one bar per transport.
-        using (var rowFont = new Font(
-            DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold))
-        using (var small = new Font(
-            DeltaTorTheme.FontFamilyName, DeltaTorTheme.SmallPt, FontStyle.Regular))
-        {
-            var label = _round > 0
-                ? S.Attempt.Replace("{round}", _round.ToString()).Replace("{total}", _total.ToString())
-                : S.Starting;
-            Draw(g, label, rowFont,
-                new Rectangle(Pad, _counterTop, innerW, CounterLineH), DeltaTorTheme.Text, rtl);
+        DrawCentered(g, CounterText(), _counterFont, _counterRect, DeltaTorTheme.Text, rtl);
 
-            var ry = _rowsTop;
-            var rows = _transports.Count > 0
-                ? _transports.Take(MaxRows).ToList()
-                : new List<(string, int)>();
-            foreach (var (name, pct) in rows)
-            {
-                DrawTransportRow(g, name, pct, ry, innerW, small);
-                ry += RowHeight;
-            }
+        var innerW = Width - SidePad * 2;
+        var ry = _rowsTop;
+        foreach (var (name, pct) in _transports.Take(MaxRows))
+        {
+            DrawTransportRow(g, name, pct, ry, innerW, rtl);
+            ry += _rowHeight;
         }
     }
 
     /// <summary>
-    /// One transport: its name, a bar, and the raw percentage beside it.
+    /// One transport (Compose WarmupTransportRow): 88px name, a 6px bar that
+    /// takes the remaining width, a 10px gap and a 48px end-aligned value.
     ///
     /// The bar is drawn against <see cref="FullAt"/>, not 100: these attempts are
     /// cut at that point by design, so a bar scaled to 100 would stop a third of the
     /// way and stay there for every successful run, which reads as a failure.
     /// </summary>
     private void DrawTransportRow(
-        Graphics g, string name, int pct, int y, int innerW, Font font)
+        Graphics g, string name, int pct, int y, int innerW, bool rtl)
     {
-        const int valueW = 54;
-        var barX = Pad + 96;
-        var barW = innerW - 96 - valueW;
-        var barY = y + (RowHeight - BarHeight) / 2 - 2;
+        const int nameW = 88;
+        const int valueW = 48;
+        const int gap = 10;
+        var barX = SidePad + nameW;
+        var barW = innerW - nameW - gap - valueW;
+        var textY = y + 5;
+        var textH = _rowHeight - 10;
+        var barY = y + (_rowHeight - BarHeight) / 2;
 
-        Draw(g, name, font, new Rectangle(Pad, y + 2, 92, RowHeight), DeltaTorTheme.Text);
+        Draw(g, name, DeltaTorTheme.Small, new Rectangle(SidePad, textY, nameW, textH),
+            DeltaTorTheme.Text, rtl);
 
+        var frac = pct < 0 ? 0f : Math.Clamp(pct / (float)FullAt, 0f, 1f);
+        var done = frac >= 1f;
         var track = new RectangleF(barX, barY, barW, BarHeight);
-        using (var path = DrawUtil.RoundedRect(track, BarHeight / 2f))
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using var trackPath = DrawUtil.RoundedRect(track, BarHeight / 2f);
         using (var fill = new SolidBrush(DeltaTorTheme.SurfaceAlt))
-            g.FillPath(fill, path);
+            g.FillPath(fill, trackPath);
 
-        if (pct >= 0)
+        if (frac > 0f)
         {
-            // 0..FullAt maps to 0..barW, so reaching the stop point fills the bar.
-            var frac = Math.Clamp(pct / (float)FullAt, 0f, 1f);
-            if (frac > 0f)
-            {
-                var done = new RectangleF(barX, barY, Math.Max(BarHeight, barW * frac), BarHeight);
-                using var path = DrawUtil.RoundedRect(done, BarHeight / 2f);
-                using var fill = new SolidBrush(
-                    frac >= 1f ? DeltaTorTheme.Green : DeltaTorTheme.Accent);
-                g.FillPath(fill, path);
-            }
-            var label = pct + "%";
-            Draw(g, label, font, new Rectangle(barX + barW + 8, y + 2, valueW - 8, RowHeight),
-                frac >= 1f ? DeltaTorTheme.GreenLight : DeltaTorTheme.Muted);
+            // The fill is clipped to the rounded track, like Compose's
+            // clip(RoundedCornerShape(3.dp)) around the filling box.
+            var saved = g.Save();
+            g.SetClip(trackPath);
+            using var fill = new SolidBrush(done ? DeltaTorTheme.Green : DeltaTorTheme.Accent);
+            g.FillRectangle(fill, barX, barY, barW * frac, BarHeight);
+            g.Restore(saved);
         }
-        else
-        {
-            Draw(g, "failed", font, new Rectangle(barX, y + 2, barW + valueW - 8, RowHeight),
-                DeltaTorTheme.Red);
-        }
+
+        var label = pct < 0 ? "failed" : pct + "%";
+        var color = pct < 0
+            ? DeltaTorTheme.Red
+            : done
+                ? DeltaTorTheme.GreenLight
+                : DeltaTorTheme.Muted;
+        DrawEndAligned(g, label, DeltaTorTheme.Small,
+            new Rectangle(barX + barW + gap, textY, valueW, textH), color, rtl);
+    }
+
+    /// <summary>Compose TextAlign.End: right in LTR, left in RTL.</summary>
+    private static void DrawEndAligned(
+        Graphics g, string text, Font font, Rectangle box, Color color, bool rtl)
+    {
+        var flags = TextFormatFlags.WordBreak | TextFormatFlags.NoPadding |
+                    TextFormatFlags.GlyphOverhangPadding;
+        flags |= rtl
+            ? TextFormatFlags.RightToLeft | TextFormatFlags.Left
+            : TextFormatFlags.Right;
+        TextRenderer.DrawText(g, text, font, box, color, flags);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         AppState.Changed -= OnStateChanged;
+        _counterFont.Dispose();
         // The window going away while the check still runs (Alt+F4, the taskbar,
         // anything that closes it without the button) must not leave three cores
         // racing with nothing on screen explaining them. Cancelling stops the

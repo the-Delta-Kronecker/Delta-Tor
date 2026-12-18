@@ -3,18 +3,26 @@ using DeltaTor.App.Controls;
 namespace DeltaTor.App;
 
 /// <summary>
-/// ChainProxyModeWarning (MainActivity 2352): proxy mode gives the chain nothing
-/// to chain onto, and switching is the user's call, never the app's. Two pill
-/// choices — "Turn proxy mode off" (<see cref="DialogResult.OK"/>) or "Keep proxy
-/// mode" (<see cref="DialogResult.Cancel"/>).
+/// ChainProxyModeWarning (MainActivity 3106): proxy mode gives the chain nothing
+/// to chain onto, and switching is the user's call, never the app's.
 ///
-/// Built on <see cref="CardForm"/>, which owns the card shape, fill, clip and the
-/// removal of the system frame.
+/// Android draws this one as a Material <c>AlertDialog</c> rather than one of
+/// the app's own cards: a flat #14171F surface, the title in headlineSmall
+/// (24sp regular), the body in bodyMedium, and two borderless text actions at
+/// the end of the card — "Turn proxy mode off" (accent, confirm) and "Keep proxy
+/// mode" (muted, dismiss). This mirrors that layout instead of the app's
+/// gradient card + pill pair the Windows port used to show.
 /// </summary>
 public sealed class ChainWarningDialog : CardForm
 {
     private const int DialogWidth = 460;
-    private const int TitleGap = 10;
+    private const int AlertPad = 24;
+    private const int TitleGap = 16;
+    private const int TextGap = 24;
+    private const int ActionGap = 8;
+    private const int ActionHeight = 40;
+    private const int ActionMinWidth = 58;
+    private const int ActionPadX = 12;
 
     private const string TitleText = "The chain needs the VPN";
 
@@ -24,32 +32,39 @@ public sealed class ChainWarningDialog : CardForm
         "on: the chain will run on top of Tor, exactly like it would in the " +
         "normal mode.";
 
-    private readonly GradientPill _confirm;
-    private readonly GradientPill _dismiss;
+    private static readonly Color AlertSurface = Color.FromArgb(0xFF, 0x14, 0x17, 0x1F);
+
+    private readonly TextAction _confirm;
+    private readonly TextAction _dismiss;
+    // Not disposed: the dialog's paint and measure share it for its lifetime.
     private readonly Font _titleFont;
+    private readonly Font _actionFont;
     private int _dialogW = DialogWidth;
 
     public ChainWarningDialog()
     {
+        // Material headlineSmall is 24sp regular; the ladder has no 24sp rung,
+        // so interpolate between 17sp (11pt) and 28sp (18pt).
         _titleFont = new Font(
-            DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold);
+            DeltaTorTheme.FontFamilyName, 15.5f, FontStyle.Regular);
+        // labelLarge: 14sp medium, letterSpacing 0.1.
+        _actionFont = new Font(
+            DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Regular);
 
-        _confirm = new GradientPill
+        _confirm = new TextAction
         {
-            Filled = true,
-            Radius = 13,
-            Label = "Turn proxy mode off"
+            Label = "Turn proxy mode off",
+            LabelColor = DeltaTorTheme.Accent,
+            LabelFont = _actionFont
         };
-        _dismiss = new GradientPill
+        _dismiss = new TextAction
         {
-            Filled = false,
-            ShowBorder = true,
-            Radius = 13,
-            Label = "Keep proxy mode"
+            Label = "Keep proxy mode",
+            LabelColor = DeltaTorTheme.Muted,
+            LabelFont = _actionFont
         };
 
-        // Children of the form: GradientPill's transparent corners ask the
-        // parent to paint, and this form paints the card.
+        // Children of the form paint the card behind their transparent text.
         Controls.Add(_confirm);
         Controls.Add(_dismiss);
 
@@ -65,12 +80,18 @@ public sealed class ChainWarningDialog : CardForm
         Rebuild(DialogWidth);
     }
 
+    // The AlertDialog is a flat surface with no outline at all, unlike the
+    // gradient startup cards.
+    protected override Color? FlatCardColor => AlertSurface;
+    protected override Color CardBorderColor => AlertSurface;
+    protected override int BottomPad => AlertPad;
+
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
         if (Owner is not { } owner) return;
 
-        var w = Math.Clamp(owner.ClientSize.Width - Pad * 2 - 8, 320, DialogWidth);
+        var w = Math.Clamp(owner.ClientSize.Width - AlertPad * 2 - 8, 320, DialogWidth);
         if (w != _dialogW) Rebuild(w);
 
         // CenterParent can misplace on a borderless owner whose visible frame
@@ -83,50 +104,109 @@ public sealed class ChainWarningDialog : CardForm
     private void Rebuild(int width)
     {
         _dialogW = width;
-        var innerW = width - Pad * 2;
+        var innerW = width - AlertPad * 2;
 
-        // The app mark owns the top-left corner, so the title starts to its
-        // right and the body follows below it.
-        var titleX = Pad + AppMarkSize + 12;
-        var titleW = width - titleX - Pad;
-
-        var titleH = Measure(TitleText, _titleFont, titleW).Height;
-        var bodyTop = Pad + titleH + TitleGap;
+        var titleH = Measure(TitleText, _titleFont, innerW).Height;
+        var bodyTop = AlertPad + titleH + TitleGap;
         var bodyH = Measure(BodyText, DeltaTorTheme.Body, innerW).Height;
-        var buttonsTop = bodyTop + bodyH + 18;
+        var actionsTop = bodyTop + bodyH + TextGap;
 
-        PlacePair(_dismiss, _confirm, buttonsTop, width);
-        FinishLayout(width, buttonsTop + ButtonHeight);
+        var confirmW = ActionWidth(_confirm.Label);
+        var dismissW = ActionWidth(_dismiss.Label);
+        var startX = width - AlertPad - (dismissW + ActionGap + confirmW);
+        _dismiss.SetBounds(startX, actionsTop, dismissW, ActionHeight);
+        _confirm.SetBounds(startX + dismissW + ActionGap, actionsTop, confirmW, ActionHeight);
+
+        // The bottom of the action row is the content height; BottomPad adds the
+        // AlertDialog's 24dp margin below it.
+        FinishLayout(width, actionsTop + ActionHeight);
     }
 
-    // The card carries the DeltaTor mark in its top-left corner, so the title
-    // sits beside it — every startup window says who it belongs to.
-    protected override void DrawAppMark(Graphics g)
+    private int ActionWidth(string label)
     {
-        using (var path = DrawUtil.RoundedRect(AppMarkRect, AppMarkSize / 2f))
-        using (var fill = new SolidBrush(Color.FromArgb(41, DeltaTorTheme.Accent)))
-            g.FillPath(fill, path);
-        Icons.AppIcon(g, AppMarkRect, DeltaTorTheme.AccentLight);
+        var text = TextRenderer.MeasureText(label, _actionFont, Size.Empty,
+            TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+        return Math.Max(ActionMinWidth, text + ActionPadX * 2);
     }
 
     protected override void PaintCard(Graphics g)
     {
-        var innerW = _dialogW - Pad * 2;
-        var titleX = Pad + AppMarkSize + 12;
-        var titleW = _dialogW - titleX - Pad;
-        var titleH = Measure(TitleText, _titleFont, titleW).Height;
+        var innerW = _dialogW - AlertPad * 2;
+        var titleH = Measure(TitleText, _titleFont, innerW).Height;
         Draw(g, TitleText, _titleFont,
-            new Rectangle(titleX, Pad, titleW, titleH), DeltaTorTheme.Text);
+            new Rectangle(AlertPad, AlertPad, innerW, titleH), DeltaTorTheme.Text);
 
-        var bodyTop = Pad + titleH + TitleGap;
+        var bodyTop = AlertPad + titleH + TitleGap;
         var bodyH = Measure(BodyText, DeltaTorTheme.Body, innerW).Height;
         Draw(g, BodyText, DeltaTorTheme.Body,
-            new Rectangle(Pad, bodyTop, innerW, bodyH), DeltaTorTheme.Text);
+            new Rectangle(AlertPad, bodyTop, innerW, bodyH), DeltaTorTheme.Text);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         base.OnFormClosed(e);
         _titleFont.Dispose();
+        _actionFont.Dispose();
+    }
+
+    /// <summary>
+    /// A Material text action: no fill, no outline, just a centred label in the
+    /// card's own action colour, sized by its text and at least 58px wide.
+    /// </summary>
+    private sealed class TextAction : Control
+    {
+        private string _label = "";
+        private Color _labelColor = DeltaTorTheme.Accent;
+
+        public TextAction()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                     ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+        }
+
+        public event EventHandler? Clicked;
+
+        public string Label
+        {
+            get => _label;
+            set { _label = value ?? ""; Invalidate(); }
+        }
+
+        public Color LabelColor
+        {
+            get => _labelColor;
+            set { _labelColor = value; Invalidate(); }
+        }
+
+        public Font LabelFont { get; set; } = DeltaTorTheme.Body;
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            if (e.Button == MouseButtons.Left && Enabled) Clicked?.Invoke(this, EventArgs.Empty);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (Enabled && (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter))
+            {
+                Clicked?.Invoke(this, EventArgs.Empty);
+                e.Handled = true;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaintBackground(e);
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var brush = new SolidBrush(LabelColor);
+            DrawUtil.DrawSpacedCentered(g, _label, LabelFont, brush,
+                new RectangleF(3f, 0f, Width - 6f, Height), 0.1f);
+        }
     }
 }

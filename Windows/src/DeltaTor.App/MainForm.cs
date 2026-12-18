@@ -74,6 +74,13 @@ public sealed class MainForm : Form
     private bool _pillsEnabled = true;
     private bool _proxyLive;
 
+    // Android's BottomPanel is never taller than a third of the screen and
+    // scrolls when the stack needs more: the wheel offset, the overflow it is
+    // clamped to, and the top of the visible third (MainActivity 2619).
+    private float _panelScroll;
+    private float _panelOverflow;
+    private float _panelTop;
+
     // A modal child (the chain sheet or a dialog) owns the message loop while it
     // is up: the 60fps animation pauses and state notices are held until it
     // closes, so the modal loop is not crowded out and no second modal can open
@@ -525,10 +532,9 @@ public sealed class MainForm : Form
         }
         _wasConnectingFolded = folded;
 
-        // The glow means "working". A tunnel whose exit is not yet verified is
-        // still working — the locator is out — so it pulses like a connect until
-        // the country lands, then settles.
-        var glow = folded || (FoldedConnected && !_state.ExitConfirmed && !ChainConnected);
+        // The glow means "working": a chain or a tunnel in flight, and the
+        // Windows-only system-proxy mode while its endpoint is live.
+        var glow = folded || FoldedConnected || SysProxyLive(_state);
         if (glow && !_wasGlow) _ringPulseStart = now;
         _wasGlow = glow;
 
@@ -588,8 +594,8 @@ public sealed class MainForm : Form
     private static Color SubColor(VpnState state)
     {
         if (state.Stopping || state.Reconnecting) return DeltaTorTheme.AmberLight;
-        // Matches StateColor: green only once the exit is confirmed.
-        if (state.Connected) return state.ExitConfirmed ? DeltaTorTheme.GreenLight : DeltaTorTheme.AmberLight;
+        // Android's StateBlock subline: green the moment the tunnel is up.
+        if (state.Connected) return DeltaTorTheme.GreenLight;
         return DeltaTorTheme.Muted;
     }
 
@@ -624,7 +630,7 @@ public sealed class MainForm : Form
         else _tick.Stop();
     }
 
-    private bool GlowLit => FoldedConnecting || FoldedConnected;
+    private bool GlowLit => FoldedConnecting || FoldedConnected || SysProxyLive(_state);
 
     private static Color LerpColor(Color a, Color b, float t) => Color.FromArgb(
         (int)(a.R + (b.R - a.R) * t),
@@ -905,10 +911,18 @@ public sealed class MainForm : Form
         const float padY = 14f;
         const float box = 34f;
 
-        // Drawer button: the three lines alone. Any Surface box or hairline
-        // around it reads as a stray black frame around the button.
+        // Drawer button (MainActivity Header): a 34dp Surface tile with an
+        // 11dp radius and a 1dp BorderLight hairline, the 15dp menu glyph
+        // centred inside it.
         var menu = new RectangleF(padX, padY, box, box);
         _menuRect = menu;
+        using (var path = DrawUtil.RoundedRect(menu, 11f))
+        {
+            using var fill = new SolidBrush(DeltaTorTheme.Surface);
+            g.FillPath(fill, path);
+            using var pen = new Pen(DeltaTorTheme.BorderLight);
+            g.DrawPath(pen, path);
+        }
         var glyph = new RectangleF(
             menu.X + (box - 15f) / 2f, menu.Y + (box - 15f) / 2f, 15f, 15f);
         Icons.Menu(g, glyph, DeltaTorTheme.AccentLight);
@@ -981,8 +995,9 @@ public sealed class MainForm : Form
 
         using var titleFont = new Font(
             DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold);
+        // bodySmall (12sp) → the Small step of the ladder.
         using var bodyFont = new Font(
-            DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Regular);
+            DeltaTorTheme.FontFamilyName, DeltaTorTheme.SmallPt, FontStyle.Regular);
         var rowH = Math.Max(9f, g.MeasureString("A", titleFont).Height);
         var subH = g.MeasureString("A", bodyFont).Height;
         var h = 12f + rowH + 5f + subH + 12f;
@@ -998,14 +1013,16 @@ public sealed class MainForm : Form
             g.DrawPath(pen, path);
         }
 
-        using (var dot = new SolidBrush(DeltaTorTheme.Green))
+        using (var dot = new SolidBrush(DeltaTorTheme.Amber))
             g.FillEllipse(dot, x + 14f, y + 12f + (rowH - 9f) / 2f, 9f, 9f);
         using (var brush = new SolidBrush(DeltaTorTheme.GreenLight))
             DrawUtil.DrawSpaced(g, $"NEW RELEASE v{rel.LatestVersion}", titleFont, brush,
                 x + 14f + 9f + 8f, y + 12f, w - 14f * 2f - 17f, 1.3f);
         using (var brush = new SolidBrush(DeltaTorTheme.Muted))
-            g.DrawString("An update is available · tap anywhere to open on GitHub",
-                bodyFont, brush, x + 14f, y + 12f + rowH + 5f);
+            DrawUtil.DrawSpaced(g,
+                "Update available \u00b7 tap to open the release page",
+                bodyFont, brush, x + 14f, y + 12f + rowH + 5f,
+                w - 14f * 2f, 0.2f);
     }
 
     /// <summary>StateBlock (MainActivity 1355): the big state word with its
@@ -1020,12 +1037,12 @@ public sealed class MainForm : Form
             ? "CONNECTED"
             : UiHelpers.WordFor(
                 FoldedConnecting, s.TorRunning, FoldedConnected, s.Reconnecting, s.Stopping,
-                hasError, s.ExitConfirmed || ChainConnected);
+                hasError);
         var sub = sysLive
             ? "SYSTEM PROXY ACTIVE"
             : UiHelpers.SublineFor(
                 FoldedConnecting, s.TorRunning, FoldedConnected, s.Reconnecting, s.Stopping,
-                s.Transport, _peak, hasError, s.ExitConfirmed || ChainConnected);
+                s.Transport, _peak, hasError);
 
         using var wordFont = new Font(DeltaTorTheme.FontFamilyName, 20f, FontStyle.Bold);
         using var subFont = new Font(
@@ -1035,7 +1052,8 @@ public sealed class MainForm : Form
         var subH = sub.Length > 0 ? g.MeasureString(sub, subFont).Height : 0f;
         var blockH = wordH + 8f + subH;
         var cy = ClientSize.Height / 2f;
-        var top = cy - 150f - blockH / 2f;
+        // Android: StateBlock is align(Center).offset(y = (-112).dp).
+        var top = cy - 112f - blockH / 2f;
 
         DrawSpacedShadow(g, word, wordFont, _scCurrent, ClientSize.Width, top,
             Color.FromArgb(115, Color.Black)); // black 0.45, offset (0, 4)
@@ -1165,9 +1183,11 @@ public sealed class MainForm : Form
         // The power glyph — crisp single color: 280° arc from 310° plus the stem.
         var rg = inner * 0.46f;
         var gp = 9f;
+        // Android: glyphColor(connecting, connected, stopping). The Windows-only
+        // system-proxy mode counts as connected for the glyph.
         var glyphColor = UiHelpers.GlyphColor(
-            connecting || (FoldedConnected && !_state.ExitConfirmed && !ChainConnected),
-            (FoldedConnected && (_state.ExitConfirmed || ChainConnected)) || SysProxyLive(_state),
+            connecting,
+            FoldedConnected || SysProxyLive(_state),
             _state.Stopping);
         using (var pen = new Pen(glyphColor, gp)
         {
@@ -1195,7 +1215,10 @@ public sealed class MainForm : Form
         var text = UiHelpers.LabelText(_state, _chain);
         if (text.Length == 0) return;
 
-        using var font = new Font(DeltaTorTheme.FontFamilyName, 10.5f, FontStyle.Regular);
+        // Android: bodyLarge (14sp) with letterSpacing 1.4 — the Body step of
+        // the ladder, the same size the action pills use.
+        using var font = new Font(
+            DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Regular);
         var lineH = g.MeasureString(text, font).Height;
         var cy = ClientSize.Height / 2f + 106f;
         var color = _state.Error != null ? DeltaTorTheme.Red : DeltaTorTheme.Muted;
@@ -1204,11 +1227,12 @@ public sealed class MainForm : Form
             new RectangleF(32f, cy - lineH / 2f, ClientSize.Width - 64f, lineH), 1.4f);
     }
 
-    /// <summary>BottomPanel (MainActivity 1579): action pills (kept in place
-    /// during teardown, just relabeling and dimming), the two speed cards,
-    /// the two byte cards and the uptime/exit info pills, bottom-centered.
-    /// Compact pass: 34px pills, H2 values and tighter padding so the block
-    /// gives the ring and the state word room to breathe.</summary>
+    /// <summary>BottomPanel (MainActivity 2608): action pills (kept in place
+    /// during teardown, just relabeling and dimming), the two stat cards,
+    /// the two info pills and the transport card, bottom-centered. The panel
+    /// obeys Android's one law — never more than a third of the screen, and
+    /// scrollable when a short window leaves the stack less room than it
+    /// needs.</summary>
     private void PaintBottomPanel(Graphics g)
     {
         var s = _state;
@@ -1219,15 +1243,20 @@ public sealed class MainForm : Form
 
         using var capBold = new Font(
             DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold);
-        using var valueBold = new Font(
-            DeltaTorTheme.FontFamilyName, DeltaTorTheme.H2Pt, FontStyle.Bold);
-        using var bodyBold = new Font(
+        // StatCard's value is titleLarge (17sp) → Title; InfoPill's value is
+        // bodyMedium (14sp) → Body.
+        using var statValueBold = new Font(
+            DeltaTorTheme.FontFamilyName, DeltaTorTheme.TitlePt, FontStyle.Bold);
+        using var infoValueBold = new Font(
             DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold);
         var labelLine = g.MeasureString("A", capBold).Height;
-        var valueLine = g.MeasureString("A", valueBold).Height;
+        var statValueLine = g.MeasureString("A", statValueBold).Height;
+        var infoValueLine = g.MeasureString("A", infoValueBold).Height;
 
-        var infoH = 5f + labelLine + 2f + valueLine + 5f;
-        var statH = 6f + Math.Max(13f, labelLine) + 3f + valueLine + 6f;
+        // InfoPill: 7dp padding, label, 3dp, value, 7dp (MainActivity 3224).
+        var infoH = 7f + labelLine + 3f + infoValueLine + 7f;
+        // StatCard: 8dp padding, the 15dp arrow row, 4dp, value, 8dp.
+        var statH = 8f + Math.Max(15f, labelLine) + 4f + statValueLine + 8f;
         // Android's transport button is a fixed 40dp row (MainActivity 2771).
         var transportH = 40f;
         var busy = s.Connecting || s.Stopping;
@@ -1242,15 +1271,30 @@ public sealed class MainForm : Form
         // In proxy mode it becomes the endpoint pill instead of a lying
         // START VPN the engine would decline.
         var pillsVisible = s.Connected || s.TorRunning || s.Stopping;
-        var pillsH = pillsVisible ? 34f + 6f : 0f;
+        // GradientPill's default height is 40dp, and Android puts an 8dp
+        // spacer under the row.
+        var pillsH = pillsVisible ? 40f + 8f : 0f;
         // Panel stack, top to bottom: action pills, the two stat cards (one
-        // row), the two info pills and the transport card. Every row is
-        // counted once — an extra statH here left a dead gap under the panel.
-        // Transport card needs a bottom gap so it doesn't sit flush against the
-        // window edge (Android TransportSheet has BottomGap = 12dp).
+        // row), the two info pills and the transport card, with Android's
+        // 4 / 8 / 9 / 12 dp around and between them.
         const float transportBottomGap = 12f;
-        var total = 4f + pillsH + statH + 6f + infoH + 9f + transportH + transportBottomGap;
-        var y = ClientSize.Height - total;
+        var contentH = 4f + pillsH + statH + 8f + infoH + 9f + transportH + transportBottomGap;
+
+        // Android: heightIn(max = screenHeightDp / 3) with verticalScroll.
+        // The stack can never grow up into the ring; when a short window
+        // leaves less than a third for it, the top scrolls away instead.
+        var capH = ClientSize.Height / 3f;
+        _panelOverflow = Math.Max(0f, contentH - capH);
+        if (_panelScroll > _panelOverflow) _panelScroll = _panelOverflow;
+        if (_panelScroll < 0f) _panelScroll = 0f;
+        var shift = _panelOverflow - _panelScroll;
+        _panelTop = ClientSize.Height - capH;
+        var clipState = g.Save();
+        if (_panelOverflow > 0f)
+            g.SetClip(new RectangleF(0f, _panelTop, ClientSize.Width, capH),
+                System.Drawing.Drawing2D.CombineMode.Intersect);
+
+        var y = ClientSize.Height - contentH + shift;
 
         _pillActionRect = RectangleF.Empty;
         _pillDisconnectRect = RectangleF.Empty;
@@ -1268,27 +1312,33 @@ public sealed class MainForm : Form
                 : s.Connected && !s.Stopping
                     ? "STOP VPN"
                     : "START VPN";
-            _pillActionRect = new RectangleF(padX, y, halfW, 34f);
-            _pillDisconnectRect = new RectangleF(padX + halfW + 10f, y, halfW, 34f);
-            DrawPill(g, _pillActionRect, actionLabel, !busy);
-            DrawPill(g, _pillDisconnectRect, "DISCONNECT", !busy);
-            y += 34f + 6f;
+            // Draw the full pills (the clip above trims a scrolled-away part)
+            // and keep only the visible intersection for the hit test, so a
+            // half-scrolled pill cannot be clipped into a shorter shape.
+            var actionPill = new RectangleF(padX, y, halfW, 40f);
+            var disconnectPill = new RectangleF(padX + halfW + 10f, y, halfW, 40f);
+            _pillActionRect = VisiblePart(actionPill);
+            _pillDisconnectRect = VisiblePart(disconnectPill);
+            DrawPill(g, actionPill, actionLabel, !busy);
+            DrawPill(g, disconnectPill, "DISCONNECT", !busy);
+            y += 40f + 8f;
         }
 
         // Speed: live on the home screen itself, not only in a notification.
-        // The proxy modes count bytes through Tor's own accounting, so they are
-        // just as live as a tunnel connection — the gate is "a live data path
-        // exists", not "a TUN adapter exists".
+        // Android shows one combined figure per card (rx + tx), so this does
+        // too. The proxy modes count bytes through Tor's own accounting, so
+        // they are just as live as a tunnel connection — the gate is "a live
+        // data path exists", not "a TUN adapter exists".
         var live = s.Connected || _proxyLive;
-        var speedDown = live ? UiHelpers.FormatBytes((long)s.RxSpeed) + "/s" : "--";
-        var speedUp = live ? UiHelpers.FormatBytes((long)s.TxSpeed) + "/s" : "--";
-        var totalDown = UiHelpers.FormatBytes(s.RxBytes);
-        var totalUp = UiHelpers.FormatBytes(s.TxBytes);
+        var speed = live
+            ? UiHelpers.FormatBytes((long)(s.RxSpeed + s.TxSpeed)) + "/s"
+            : "--";
+        var total = UiHelpers.FormatBytes(s.RxBytes + s.TxBytes);
         DrawStatCard(g, padX, y, statW, statH, "SPEED",
-            speedDown, speedUp, capBold, valueBold, DeltaTorTheme.Accent);
+            speed, capBold, statValueBold, DeltaTorTheme.Accent);
         DrawStatCard(g, padX + statW + 8f, y, statW, statH, "TOTAL",
-            totalDown, totalUp, capBold, valueBold, DeltaTorTheme.Green);
-        y += statH + 6f;
+            total, capBold, statValueBold, DeltaTorTheme.Green);
+        y += statH + 8f;
 
         var uptime = live
             ? UiHelpers.FormatDuration(
@@ -1299,13 +1349,39 @@ public sealed class MainForm : Form
             : live
                 ? "Locating …"
                 : "--";
-        DrawInfoPill(g, padX, y, statW, infoH, "UP TIME", uptime, capBold, valueBold);
-        DrawInfoPill(g, padX + statW + 8f, y, statW, infoH, "EXIT", exit, capBold, valueBold);
+        DrawInfoPill(g, padX, y, statW, infoH, "UP TIME", uptime, capBold, infoValueBold);
+        DrawInfoPill(g, padX + statW + 8f, y, statW, infoH, "EXIT", exit, capBold, infoValueBold);
+        y += infoH + 9f;
 
         // Transport card (StatCard style): placed last so it sits at the very
         // bottom of the panel, below the info pills (MainActivity 2718).
-        _transportCardRect = new RectangleF(padX, y + infoH + 9f, rowW, transportH);
-        DrawTransportCard(g, _transportCardRect, Config.TransportMode, capBold, bodyBold);
+        var transportCard = new RectangleF(padX, y, rowW, transportH);
+        _transportCardRect = VisiblePart(transportCard);
+        DrawTransportCard(g, transportCard, Config.TransportMode, capBold);
+
+        g.Restore(clipState);
+    }
+
+    /// <summary>Intersect a panel rect with the visible third of the window,
+    /// so a row scrolled out of view cannot be clicked through the ring.</summary>
+    private RectangleF VisiblePart(RectangleF rect)
+    {
+        if (_panelOverflow <= 0f) return rect;
+        var clipped = RectangleF.Intersect(rect,
+            new RectangleF(0f, _panelTop, ClientSize.Width, ClientSize.Height - _panelTop));
+        return clipped.Width > 0f && clipped.Height > 0f ? clipped : RectangleF.Empty;
+    }
+
+    /// <summary>Android's verticalScroll on the panel: one wheel notch moves
+    /// a row, clamped to the overflow the third-of-screen cap leaves over.</summary>
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if (_panelOverflow <= 0f) return;
+        _panelScroll -= Math.Sign(e.Delta) * 40f;
+        if (_panelScroll < 0f) _panelScroll = 0f;
+        if (_panelScroll > _panelOverflow) _panelScroll = _panelOverflow;
+        Invalidate();
     }
 
     /// <summary>
@@ -1381,15 +1457,15 @@ public sealed class MainForm : Form
         return idx >= 0 ? endpoint[(idx + 2)..] : endpoint;
     }
 
-    /// <summary>StatCard (MainActivity 3185): two arrow glyphs (up/down) on the left
-    /// + label over a big value, SurfaceAlt→Surface tile with a Border hairline.
-    /// Both arrows use the same accent color (Accent for SPEED, Green for TOTAL).</summary>
+    /// <summary>StatCard (MainActivity 3185): the two 15dp arrow glyphs and the
+    /// label on one row, then one big value, on a SurfaceAlt→Surface tile with
+    /// a 14dp radius and a Border hairline.</summary>
     private void DrawStatCard(
         Graphics g, float x, float y, float w, float h,
-        string label, string valueDown, string valueUp, Font capFont, Font valueFont, Color accent)
+        string label, string value, Font capFont, Font valueFont, Color accent)
     {
         var rect = new RectangleF(x, y, w, h);
-        using (var path = DrawUtil.RoundedRect(rect, 11f))
+        using (var path = DrawUtil.RoundedRect(rect, 14f))
         {
             using (var brush = new System.Drawing.Drawing2D.LinearGradientBrush(
                 rect, DeltaTorTheme.SurfaceAlt, DeltaTorTheme.Surface, 90f))
@@ -1398,31 +1474,30 @@ public sealed class MainForm : Form
             g.DrawPath(pen, path);
         }
 
-        var labelLine = g.MeasureString(label, capFont).Height;
-        var rowH = Math.Max(13f, labelLine);
+        var labelLine = g.MeasureString("A", capFont).Height;
+        var rowH = Math.Max(15f, labelLine); // the arrow row's own height
+        var rowY = y + 8f;
 
-        // Up arrow (accent) - left side
-        Icons.Arrow(g, new RectangleF(x + 10f, y + 6f + (rowH - 13f) / 2f, 13f, 13f),
+        // Android: ArrowIcon(15dp) up, ArrowIcon(15dp) down — no gap between
+        // them — then a 7dp spacer before the label.
+        Icons.Arrow(g, new RectangleF(x + 12f, rowY + (rowH - 15f) / 2f, 15f, 15f),
             accent, true);
-        // Down arrow (accent) - next to up arrow
-        Icons.Arrow(g, new RectangleF(x + 10f + 13f + 4f, y + 6f + (rowH - 13f) / 2f, 13f, 13f),
+        Icons.Arrow(g, new RectangleF(x + 12f + 15f, rowY + (rowH - 15f) / 2f, 15f, 15f),
             accent, false);
 
-        // Label starts after both arrows + spacing
-        var arrowsWidth = 13f + 4f + 13f; // up + gap + down
+        var labelX = x + 12f + 15f + 15f + 7f;
         using (var brush = new SolidBrush(DeltaTorTheme.Muted))
             DrawUtil.DrawSpaced(g, label, capFont, brush,
-                x + 10f + arrowsWidth + 7f, y + 6f + (rowH - labelLine) / 2f,
-                w - 10f * 2f - arrowsWidth - 7f - 6f, 1.2f);
+                labelX, rowY + (rowH - labelLine) / 2f, x + w - 12f - labelX, 1.2f);
         using (var brush = new SolidBrush(DeltaTorTheme.Text))
-            DrawUtil.DrawSpaced(g, valueDown + "  " + valueUp, valueFont, brush,
-                x + 10f, y + 6f + rowH + 3f, w - 20f, 0.4f);
+            DrawUtil.DrawSpaced(g, value, valueFont, brush,
+                x + 12f, rowY + rowH + 4f, w - 24f, 0.4f);
     }
 
     /// <summary>Transport card (MainActivity 2739): StatCard style with coloured
     /// dot, label "Transport: WebTunnel ▼", SurfaceAlt→Surface gradient, Border hairline.
     /// Clicking opens the transport dropdown (reusing the Drawer's list).</summary>
-    private void DrawTransportCard(Graphics g, RectangleF rect, string transportMode, Font capFont, Font bodyFont)
+    private void DrawTransportCard(Graphics g, RectangleF rect, string transportMode, Font labelFont)
     {
         using (var path = DrawUtil.RoundedRect(rect, 14f))
         {
@@ -1433,8 +1508,8 @@ public sealed class MainForm : Form
             g.DrawPath(pen, path);
         }
 
-        // Use bodyFont for label height (matches Android's labelSmall style)
-        var labelLine = g.MeasureString("A", bodyFont).Height;
+        // Android's label is labelSmall (10sp) → the Caption step.
+        var labelLine = g.MeasureString("A", labelFont).Height;
 
         // Label: "Transport: WebTunnel ▼"
         // The whole row (dot + gap + label) is centred in the card, as Android's
@@ -1447,10 +1522,10 @@ public sealed class MainForm : Form
         // is ellipsized instead of running past the card's edge.
         var labelMaxW = rect.Width - 24f - dotSize - dotGap;
         var label = DrawUtil.Ellipsize(
-            $"Transport: {displayName} ▼", bodyFont, spacing, labelMaxW);
+            $"Transport: {displayName} ▼", labelFont, spacing, labelMaxW);
         // The drawn width is the GDI advance plus the letter spacing, so it is
         // SpacedWidth and not MeasureString (which returns ink plus padding).
-        var labelW = DrawUtil.SpacedWidth(label, bodyFont, spacing);
+        var labelW = DrawUtil.SpacedWidth(label, labelFont, spacing);
         var rowW = dotSize + dotGap + labelW;
         var rowX = rect.X + (rect.Width - rowW) / 2f;
 
@@ -1464,7 +1539,7 @@ public sealed class MainForm : Form
 
         var labelX = dotX + dotSize + dotGap;
         using (var brush = new SolidBrush(DeltaTorTheme.Text))
-            DrawUtil.DrawSpaced(g, label, bodyFont, brush,
+            DrawUtil.DrawSpaced(g, label, labelFont, brush,
                 labelX, rect.Y + (rect.Height - labelLine) / 2f, labelMaxW, spacing);
     }
 
@@ -1500,14 +1575,14 @@ public sealed class MainForm : Form
         _ => DeltaTorTheme.Accent
     };
 
-    /// <summary>InfoPill (MainActivity 1797): label over value on a Surface
-    /// tile with a BorderLight hairline.</summary>
+    /// <summary>InfoPill (MainActivity 3224): label over value on a Surface
+    /// tile with a 12dp radius, a BorderLight hairline and 12×7dp padding.</summary>
     private void DrawInfoPill(
         Graphics g, float x, float y, float w, float h,
         string label, string value, Font capFont, Font valueFont)
     {
         var rect = new RectangleF(x, y, w, h);
-        using (var path = DrawUtil.RoundedRect(rect, 10f))
+        using (var path = DrawUtil.RoundedRect(rect, 12f))
         {
             using var fill = new SolidBrush(DeltaTorTheme.Surface);
             g.FillPath(fill, path);
@@ -1517,13 +1592,13 @@ public sealed class MainForm : Form
 
         var labelLine = g.MeasureString(label, capFont).Height;
         using (var brush = new SolidBrush(DeltaTorTheme.Muted))
-            DrawUtil.DrawSpaced(g, label, capFont, brush, x + 10f, y + 5f, w - 20f, 1.2f);
+            DrawUtil.DrawSpaced(g, label, capFont, brush, x + 12f, y + 7f, w - 24f, 1.2f);
 
         // The value may lead with a flag emoji (EXIT): draw it as an image
         // (emoji render as "DE" without the emoji font) and shift the text,
         // keeping the emoji only when no image ships for the code.
-        var valueY = y + 5f + labelLine + 2f;
-        var valueX = x + 10f;
+        var valueY = y + 7f + labelLine + 3f;
+        var valueX = x + 12f;
         var valueText = value;
         var probe = value;
         if (UiHelpers.TrySplitFlag(ref probe, out var flagCode))
@@ -1544,16 +1619,16 @@ public sealed class MainForm : Form
         }
         using (var brush = new SolidBrush(DeltaTorTheme.Text))
             DrawUtil.DrawSpaced(g, valueText, valueFont, brush,
-                valueX, valueY, x + w - 10f - valueX, 0f);
+                valueX, valueY, x + w - 12f - valueX, 0f);
     }
 
     /// <summary>BottomPanel's action pill, painted by this form (the Android
-    /// GradientPill look: 34px tall, fully rounded, Surface→SurfaceAlt
-    /// horizontal gradient, no hairline, bold letter-spaced label). It is
-    /// painted here instead of living as a child GradientPill so the drawer —
-    /// itself a child window — always covers it, and so it can never be left
-    /// at a never-painted (black) child buffer when it first becomes visible
-    /// while this form's own paint is clipped by the drawer.</summary>
+    /// GradientPill look: 40dp tall, fully rounded, Surface→SurfaceAlt
+    /// horizontal gradient, 1dp BorderLight hairline, bold letter-spaced
+    /// label). It is painted here instead of living as a child GradientPill so
+    /// the drawer — itself a child window — always covers it, and so it can
+    /// never be left at a never-painted (black) child buffer when it first
+    /// becomes visible while this form's own paint is clipped by the drawer.</summary>
     private static void DrawPill(Graphics g, RectangleF rect, string label, bool enabled)
     {
         // Half-height radius makes the ends fully round; the 0.5px inset keeps
@@ -1562,12 +1637,14 @@ public sealed class MainForm : Form
         var box = new RectangleF(rect.X + 0.5f, rect.Y + 0.5f,
             rect.Width - 1f, rect.Height - 1f);
         using (var path = DrawUtil.RoundedRect(box, rect.Height / 2f))
-        using (var brush = new System.Drawing.Drawing2D.LinearGradientBrush(
-            box, DeltaTorTheme.Surface, DeltaTorTheme.SurfaceAlt, 0f))
         {
-            g.FillPath(brush, path);
-            // No hairline: on the dark panel the outline reads as a stray box
-            // around the button (these pills set GradientPill.ShowBorder=false).
+            using (var brush = new System.Drawing.Drawing2D.LinearGradientBrush(
+                box, DeltaTorTheme.Surface, DeltaTorTheme.SurfaceAlt, 0f))
+                g.FillPath(brush, path);
+            // GradientPill draws its border whatever the fill is: unfilled
+            // pills hairline in BorderLight.
+            using var pen = new Pen(DeltaTorTheme.BorderLight);
+            g.DrawPath(pen, path);
         }
 
         // A dimmed label (Text 40%) is the only cue while inert, so the pill

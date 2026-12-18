@@ -26,11 +26,8 @@ public static class UiHelpers
         if (state.Stopping) return DeltaTorTheme.Amber;
         if (state.Connecting) return DeltaTorTheme.Amber;
         if (state.Reconnecting) return DeltaTorTheme.AmberLight;
-        // Green only once the exit test has named a country: a tunnel whose
-        // exit is unknown is not a connection the user can trust, and going
-        // green on the bare tunnel made a broken circuit look healthy. The
-        // state stays amber (connecting) until the first answer lands.
-        if (state.Connected) return state.ExitConfirmed ? DeltaTorTheme.Green : DeltaTorTheme.Amber;
+        // Android stateColor: connected is green the moment the tunnel is up.
+        if (state.Connected) return DeltaTorTheme.Green;
         if (state.TorRunning) return DeltaTorTheme.Amber;
         return DeltaTorTheme.Muted;
     }
@@ -45,7 +42,7 @@ public static class UiHelpers
         }
         if (state.Stopping) return "";
         if (state.Connecting) return "CONNECTING";
-        if (state.Connected) return state.ExitConfirmed ? "CONNECTED" : "CONNECTING";
+        if (state.Connected) return "CONNECTED";
         if (state.TorRunning) return "READY";
         return "OFFLINE";
     }
@@ -89,16 +86,13 @@ public static class UiHelpers
         bool connected,
         bool reconnecting,
         bool stopping,
-        bool hasError,
-        bool exitConfirmed = true)
+        bool hasError)
     {
         if (stopping) return "STOPPING";
         if (hasError) return "ERROR";
         if (connecting) return "CONNECTING";
         if (reconnecting) return "LINK LOST";
-        // The tunnel is up but the exit test has not answered yet: this is
-        // still a connect in progress, not a connection.
-        if (connected) return exitConfirmed ? "CONNECTED" : "CONNECTING";
+        if (connected) return "CONNECTED";
         if (torRunning) return "READY";
         return "OFFLINE";
     }
@@ -111,17 +105,13 @@ public static class UiHelpers
         bool stopping,
         string transport,
         int peak,
-        bool hasError,
-        bool exitConfirmed = true)
+        bool hasError)
     {
         if (stopping) return "";
         if (hasError) return "BOOTSTRAP FAILED";
         if (connecting) return $"TUNNEL BOOTSTRAPPING \u00b7 {peak}%";
         if (reconnecting) return "RESTORING THE TUNNEL";
-        if (connected)
-            return exitConfirmed
-                ? $"{transport.ToUpperInvariant()} \u00b7 GATEWAY ACTIVE"
-                : "VERIFYING THE EXIT";
+        if (connected) return $"{transport.ToUpperInvariant()} \u00b7 GATEWAY ACTIVE";
         if (torRunning) return "TOR RUNNING \u00b7 VPN PAUSED";
         return "YOUR PRIVATE GATEWAY";
     }

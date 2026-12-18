@@ -46,6 +46,7 @@ public sealed partial class DrawerPanel
                 Invalidate();
             });
 
+        var directory = Directory();
         AddCountryRow(flow, "🌐", "Any location · default", "--",
             _selected.Count == 0, 0, 0,
             () =>
@@ -53,9 +54,8 @@ public sealed partial class DrawerPanel
                 ExitNodes.Clear();
                 MarkDirty();
                 Invalidate();
-            }, last: false);
+            }, last: directory.Count == 0);
 
-        var directory = Directory();
         if (directory.Count == 0)
         {
             AddLoading(flow);
@@ -189,11 +189,12 @@ public sealed partial class DrawerPanel
             "It can lower your speed and make the connection less stable.";
 
         var clearW = canClear ? DrawUtil.SpacedWidth("CLEAR", _fLabel, 1.2f) : 0f;
+        // CLEAR carries 10dp horizontal and 3dp vertical padding in Android.
         var clearX = boxRight - 12f - clearW - 10f;
         var labelX = boxX + 16f + 8f;
-        var labelMaxW = (canClear ? clearX : boxRight) - labelX - 8f;
+        var labelMaxW = (canClear ? clearX - 10f : boxRight - 12f) - labelX;
 
-        var headH = Math.Max(16f, _cardTitleLineH);
+        var headH = Math.Max(16f, _labelLineH + (canClear ? 6f : 0f));
         var paraSize = Wrap(paragraph, _fBody, boxW);
         var boxH = 11f + headH + 6f + paraSize.Height + 11f;
         var cardH = 8f + boxH + 8f;
@@ -233,9 +234,9 @@ public sealed partial class DrawerPanel
                 var clearY = boxY + 11f + (headH - _labelLineH) / 2f - 3f;
                 using (var b = new SolidBrush(DeltaTorTheme.Red))
                     DrawUtil.DrawSpaced(g, "CLEAR", _fLabel, b,
-                        clearX + 10f, clearY + 3f, clearW + 2f, 1.2f);
+                        clearX, clearY + 3f, clearW + 2f, 1.2f);
                 _scrollHits.Add((
-                    new RectangleF(clearX, top + (clearY - sy),
+                    new RectangleF(clearX - 10f, top + (clearY - sy),
                         clearW + 20f, _labelLineH + 6f),
                     onClear));
             }
@@ -286,11 +287,13 @@ public sealed partial class DrawerPanel
 
             // Capacity numbers sit between the name and the code; measured
             // here because only visible rows ever reach this closure.
-            var tailW = 10f + DrawUtil.SpacedWidth(code, _fLabelReg, 1f)
-                + 10f + 16f + 8f;
-            if (exits > 0)
-                tailW += g.MeasureString("00.0%", _fLabel).Width + 8f
-                    + g.MeasureString("000", _fLabel).Width + 10f;
+            var shareText = $"{UiHelpers.Format1((float)(share * 100))}%";
+            var exitsText = $"{exits}";
+            var shareW = exits > 0 ? DrawUtil.SpacedWidth(shareText, _fLabel, 0.4f) : 0f;
+            var exitsW = exits > 0 ? DrawUtil.SpacedWidth(exitsText, _fLabel, 0.4f) : 0f;
+            var codeW = DrawUtil.SpacedWidth(code, _fLabelReg, 1f);
+            var tailW = 10f + codeW + 10f + 16f + 8f;
+            if (exits > 0) tailW += shareW + 8f + exitsW + 10f;
             var nameMaxW = row.Right - 8f - x - tailW;
             using (var b = new SolidBrush(
                 selected ? DeltaTorTheme.Text : DeltaTorTheme.Muted))
@@ -306,11 +309,8 @@ public sealed partial class DrawerPanel
                     using var fill = new SolidBrush(DeltaTorTheme.AccentLight);
                     g.FillPath(fill, path);
                 }
-                else
-                {
-                    using var pen = new Pen(DeltaTorTheme.Border);
-                    g.DrawPath(pen, path);
-                }
+                using var pen = new Pen(selected ? DeltaTorTheme.AccentLight : DeltaTorTheme.Border);
+                g.DrawPath(pen, path);
             }
             if (selected)
                 Icons.Check(g,
@@ -318,27 +318,26 @@ public sealed partial class DrawerPanel
                     Color.FromArgb(0xFF, 0x14, 0x17, 0x1F));
             right -= 16f + 10f;
 
-            var codeW = DrawUtil.SpacedWidth(code, _fLabelReg, 1f);
+            var labelY = contentY + (blockH - _labelLineH) / 2f;
             using (var b = new SolidBrush(Color.FromArgb(204, DeltaTorTheme.Muted)))
                 DrawUtil.DrawSpaced(g, code, _fLabelReg, b,
-                    right - codeW, contentY + (blockH - _labelLineH) / 2f, codeW + 2f, 1f);
+                    right - codeW, labelY, codeW + 2f, 1f);
             right -= codeW + 10f;
 
             if (exits > 0)
             {
-                var shareText = $"{UiHelpers.Format1((float)(share * 100))}%";
-                var shareW = g.MeasureString(shareText, _fLabel).Width;
-                var exitsW = g.MeasureString($"{exits}", _fLabel).Width;
-                right -= exitsW + 8f;
+                // Right-to-left: the code sits 10 left of the circle, the
+                // count 10 left of the code, the share 8 left of the count.
+                right -= exitsW;
                 using (var b = new SolidBrush(Color.FromArgb(140, DeltaTorTheme.Muted)))
-                    g.DrawString($"{exits}", _fLabel, b, right,
-                        contentY + (blockH - _labelLineH) / 2f);
-                right -= shareW + 8f;
+                    DrawUtil.DrawSpaced(g, exitsText, _fLabel, b,
+                        right, labelY, exitsW + 2f, 0.4f);
+                right -= 8f + shareW;
                 using (var b = new SolidBrush(selected
                     ? DeltaTorTheme.AccentLight
                     : Color.FromArgb(217, DeltaTorTheme.Muted)))
-                    g.DrawString(shareText, _fLabel, b, right,
-                        contentY + (blockH - _labelLineH) / 2f);
+                    DrawUtil.DrawSpaced(g, shareText, _fLabel, b,
+                        right, labelY, shareW + 2f, 0.4f);
             }
 
             if (!last)
@@ -355,22 +354,25 @@ public sealed partial class DrawerPanel
         Flow flow, string title, string trailing, bool muted, Action? onClick)
     {
         var w = flow.W;
-        var h = 12f + _cardTitleLineH + 6f;
+        // DrawerGroupHeader: padding start 26, end 20, top 14, bottom 6;
+        // labelSmall with 1.2 tracking on both sides.
+        var h = 14f + _labelLineH + 6f;
         flow.Add(h, (g, sy) =>
         {
             var color = muted
                 ? Color.FromArgb(153, DeltaTorTheme.Muted)
                 : DeltaTorTheme.Muted;
             using (var b = new SolidBrush(color))
-                g.DrawString(title, _fLabel, b, 26f, sy + 12f);
+                DrawUtil.DrawSpaced(g, title, _fLabel, b, 26f, sy + 14f,
+                    w - 26f - 20f - 8f, 1.2f);
 
-            var trailFont = onClick != null ? _fLabel : _fLabelReg;
-            var trailW = DrawUtil.AdvanceWidth(trailing, trailFont);
+            var trailW = DrawUtil.SpacedWidth(trailing, _fLabel, 1.2f);
             using (var b = new SolidBrush(
                 onClick != null
                     ? DeltaTorTheme.AccentLight
-                    : Color.FromArgb(179, color)))
-                g.DrawString(trailing, trailFont, b, w - 20f - trailW, sy + 12f);
+                    : Color.FromArgb(179, DeltaTorTheme.Muted)))
+                DrawUtil.DrawSpaced(g, trailing, _fLabel, b,
+                    w - 20f - trailW, sy + 14f, trailW + 2f, 1.2f);
         }, onClick);
     }
 
@@ -379,7 +381,7 @@ public sealed partial class DrawerPanel
         var h = 12f + _bodyLineH + 12f;
         flow.Add(h, (g, sy) =>
         {
-            using var b = new SolidBrush(Color.FromArgb(189, DeltaTorTheme.Muted));
+            using var b = new SolidBrush(Color.FromArgb(191, DeltaTorTheme.Muted));
             g.DrawString("Reading country list …", _fBody, b, 26f, sy + 12f);
         });
     }
@@ -392,10 +394,10 @@ public sealed partial class DrawerPanel
         foreach (var f in FontFamily.Families)
         {
             if (f.Name is not ("Segoe UI Emoji" or "Segoe UI Symbol")) continue;
-            _fEmoji = new Font(f, 13.5f);
+            _fEmoji = new Font(f, 14.25f);
             return _fEmoji;
         }
-        _fEmoji = new Font(DeltaTorTheme.FontFamilyName, 13.5f);
+        _fEmoji = new Font(DeltaTorTheme.FontFamilyName, 14.25f);
         return _fEmoji;
     }
 }

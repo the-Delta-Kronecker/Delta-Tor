@@ -55,7 +55,10 @@ internal static class CardChrome
     private static extern int DwmSetWindowAttribute(
         IntPtr hwnd, int attr, ref int value, int size);
 
-    public static void Apply(IntPtr hwnd)
+    /// <param name="borderColor">The frame hairline colour. Defaults to the
+    /// app's <see cref="DeltaTorTheme.BorderLight"/>; a card with no outline
+    /// (the chain warning's Material AlertDialog) passes its own fill.</param>
+    public static void Apply(IntPtr hwnd, Color? borderColor = null)
     {
         if (hwnd == IntPtr.Zero) return;
 
@@ -71,7 +74,7 @@ internal static class CardChrome
         var round = DwmcpRound;
         _ = DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref round, sizeof(int));
 
-        var border = ColorTranslator.ToWin32(DeltaTorTheme.BorderLight);
+        var border = ColorTranslator.ToWin32(borderColor ?? DeltaTorTheme.BorderLight);
         _ = DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref border, sizeof(int));
     }
 }
