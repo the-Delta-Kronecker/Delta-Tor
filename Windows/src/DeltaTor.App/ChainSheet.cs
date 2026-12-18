@@ -58,6 +58,9 @@ public sealed class ChainSheet : Form
 
     private readonly System.Windows.Forms.Timer _tick = new() { Interval = 250 };
 
+    // Fetch-state copy follows the language picked at startup.
+    private readonly ChainStrings _text = ChainStrings.For(Config.Language);
+
     private readonly int _titleH;
     private readonly int _subH;
     private readonly int _headerH;
@@ -393,7 +396,7 @@ public sealed class ChainSheet : Form
             var top = centerY - (spinner + gap + lineH) / 2f;
             DrawSpinner(g, new PointF(cx, top + spinner / 2f), spinner / 2f,
                 DeltaTorTheme.Accent);
-            TextRenderer.DrawText(g, "در حال دریافت سرورها\u2026",
+            TextRenderer.DrawText(g, _text.Fetching,
                 _nameFont,
                 new Rectangle(0, (int)(top + spinner + gap), Width, lineH),
                 DeltaTorTheme.Muted,
@@ -402,12 +405,12 @@ public sealed class ChainSheet : Form
             return;
         }
 
-        var retry = "تلاش دوباره";
+        var retry = _text.Retry;
         var retryH = TextRenderer.MeasureText("A", _testFont).Height;
         const float midGap = 10f;
         var textTop = centerY - (lineH + midGap + retryH) / 2f;
 
-        TextRenderer.DrawText(g, "دریافت لیست سرورها ناموفق بود",
+        TextRenderer.DrawText(g, _text.FetchFailed,
             _nameFont, new Rectangle(0, (int)textTop, Width, lineH),
             DeltaTorTheme.Muted,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding |
