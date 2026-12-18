@@ -2534,16 +2534,16 @@ private fun TransportSheet(
         Spacer(Modifier.height(10.dp))
 
         val modes = listOf(
-            ParallelTorManager.TRANSPORT_AUTO to "Auto",
-            ParallelTorManager.TRANSPORT_COMBINED to "Combined-Bridge",
-            ParallelTorManager.TRANSPORT_FRESH to "Fresh",
-            ParallelTorManager.TRANSPORT_VANILLA to "Vanilla",
-            ParallelTorManager.TRANSPORT_OBFS4 to "obfs4",
-            ParallelTorManager.TRANSPORT_WEBTUNNEL to "WebTunnel",
-            ParallelTorManager.TRANSPORT_SNOWFLAKE to "Snowflake",
-            ParallelTorManager.TRANSPORT_MEEK_LITE to "Meek Lite",
-            ParallelTorManager.TRANSPORT_DNSTT to "dnstt",
             ParallelTorManager.TRANSPORT_DIRECT to "Direct",
+            ParallelTorManager.TRANSPORT_VANILLA to "Vanilla",
+            ParallelTorManager.TRANSPORT_WEBTUNNEL to "WebTunnel",
+            ParallelTorManager.TRANSPORT_OBFS4 to "obfs4",
+            ParallelTorManager.TRANSPORT_MEEK_LITE to "Meek Lite",
+            ParallelTorManager.TRANSPORT_SNOWFLAKE to "Snowflake",
+            ParallelTorManager.TRANSPORT_DNSTT to "dnstt",
+            ParallelTorManager.TRANSPORT_COMBINED to "Combined-Bridge",
+            ParallelTorManager.TRANSPORT_AUTO to "Auto",
+            ParallelTorManager.TRANSPORT_FRESH to "Fresh",
             ParallelTorManager.TRANSPORT_CUSTOM to "Custom"
         )
 
@@ -4447,16 +4447,16 @@ private fun LazyListScope.AdvancedItems(
                 // for a second sentence, and nine of them made the menu taller than
                 // the reason for opening it.
                 val modes = listOf(
+                    ParallelTorManager.TRANSPORT_DIRECT to "Direct",
+                    ParallelTorManager.TRANSPORT_VANILLA to "Vanilla",
+                    ParallelTorManager.TRANSPORT_WEBTUNNEL to "WebTunnel",
+                    ParallelTorManager.TRANSPORT_OBFS4 to "obfs4",
+                    ParallelTorManager.TRANSPORT_MEEK_LITE to "Meek Lite",
+                    ParallelTorManager.TRANSPORT_SNOWFLAKE to "Snowflake",
+                    ParallelTorManager.TRANSPORT_DNSTT to "dnstt",
                     ParallelTorManager.TRANSPORT_COMBINED to "Combined-Bridge",
                     ParallelTorManager.TRANSPORT_AUTO to "Auto",
                     ParallelTorManager.TRANSPORT_FRESH to "Fresh",
-                    ParallelTorManager.TRANSPORT_VANILLA to "Vanilla",
-                    ParallelTorManager.TRANSPORT_OBFS4 to "obfs4",
-                    ParallelTorManager.TRANSPORT_WEBTUNNEL to "WebTunnel",
-                    ParallelTorManager.TRANSPORT_SNOWFLAKE to "Snowflake",
-                    ParallelTorManager.TRANSPORT_MEEK_LITE to "Meek Lite",
-                    ParallelTorManager.TRANSPORT_DNSTT to "dnstt",
-                    ParallelTorManager.TRANSPORT_DIRECT to "Direct",
                     ParallelTorManager.TRANSPORT_CUSTOM to "Custom"
                 )
                 SettingsDropdown(

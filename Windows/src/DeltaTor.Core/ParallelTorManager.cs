@@ -39,16 +39,16 @@ public static partial class ParallelTorManager
 
     public static readonly IReadOnlyList<string> Modes = new[]
     {
+        TransportDirect,
+        TransportVanilla,
+        TransportWebtunnel,
+        TransportObfs4,
+        TransportMeekLite,
+        TransportSnowflake,
+        TransportDnstt,
+        TransportCombined,
         TransportAuto,
         TransportFresh,
-        TransportCombined,
-        TransportVanilla,
-        TransportObfs4,
-        TransportWebtunnel,
-        TransportSnowflake,
-        TransportMeekLite,
-        TransportDnstt,
-        TransportDirect,
         TransportCustom
     };
 

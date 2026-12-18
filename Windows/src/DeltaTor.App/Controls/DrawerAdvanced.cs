@@ -346,16 +346,16 @@ public sealed partial class DrawerPanel
 
     private static readonly (string Value, string Label)[] TransportModes =
     {
-        (ParallelTorManager.TransportAuto, "Auto"),
-        (ParallelTorManager.TransportCombined, "Combined-Bridge"),
-        (ParallelTorManager.TransportFresh, "Fresh"),
-        (ParallelTorManager.TransportVanilla, "Vanilla"),
-        (ParallelTorManager.TransportObfs4, "obfs4"),
-        (ParallelTorManager.TransportWebtunnel, "WebTunnel"),
-        (ParallelTorManager.TransportSnowflake, "Snowflake"),
-        (ParallelTorManager.TransportMeekLite, "Meek Lite"),
-        (ParallelTorManager.TransportDnstt, "dnstt"),
         (ParallelTorManager.TransportDirect, "Direct"),
+        (ParallelTorManager.TransportVanilla, "Vanilla"),
+        (ParallelTorManager.TransportWebtunnel, "WebTunnel"),
+        (ParallelTorManager.TransportObfs4, "obfs4"),
+        (ParallelTorManager.TransportMeekLite, "Meek Lite"),
+        (ParallelTorManager.TransportSnowflake, "Snowflake"),
+        (ParallelTorManager.TransportDnstt, "dnstt"),
+        (ParallelTorManager.TransportCombined, "Combined-Bridge"),
+        (ParallelTorManager.TransportAuto, "Auto"),
+        (ParallelTorManager.TransportFresh, "Fresh"),
         (ParallelTorManager.TransportCustom, "Custom")
     };
 
