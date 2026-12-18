@@ -532,9 +532,12 @@ public sealed class MainForm : Form
         }
         _wasConnectingFolded = folded;
 
-        // The glow means "working": a chain or a tunnel in flight, and the
-        // Windows-only system-proxy mode while its endpoint is live.
-        var glow = folded || FoldedConnected || SysProxyLive(_state);
+        // The glow means "working". A tunnel whose exit is not yet verified is
+        // still working — the locator is out — so it pulses like a connect until
+        // the country lands, then settles. The Windows-only system-proxy mode
+        // keeps its halo while the endpoint is live.
+        var glow = folded || (FoldedConnected && !_state.ExitConfirmed && !ChainConnected)
+            || SysProxyLive(_state);
         if (glow && !_wasGlow) _ringPulseStart = now;
         _wasGlow = glow;
 
@@ -594,8 +597,8 @@ public sealed class MainForm : Form
     private static Color SubColor(VpnState state)
     {
         if (state.Stopping || state.Reconnecting) return DeltaTorTheme.AmberLight;
-        // Android's StateBlock subline: green the moment the tunnel is up.
-        if (state.Connected) return DeltaTorTheme.GreenLight;
+        // Matches StateColor: green only once the exit is confirmed.
+        if (state.Connected) return state.ExitConfirmed ? DeltaTorTheme.GreenLight : DeltaTorTheme.AmberLight;
         return DeltaTorTheme.Muted;
     }
 
@@ -1037,12 +1040,12 @@ public sealed class MainForm : Form
             ? "CONNECTED"
             : UiHelpers.WordFor(
                 FoldedConnecting, s.TorRunning, FoldedConnected, s.Reconnecting, s.Stopping,
-                hasError);
+                hasError, s.ExitConfirmed || ChainConnected);
         var sub = sysLive
             ? "SYSTEM PROXY ACTIVE"
             : UiHelpers.SublineFor(
                 FoldedConnecting, s.TorRunning, FoldedConnected, s.Reconnecting, s.Stopping,
-                s.Transport, _peak, hasError);
+                s.Transport, _peak, hasError, s.ExitConfirmed || ChainConnected);
 
         using var wordFont = new Font(DeltaTorTheme.FontFamilyName, 20f, FontStyle.Bold);
         using var subFont = new Font(
@@ -1183,11 +1186,11 @@ public sealed class MainForm : Form
         // The power glyph — crisp single color: 280° arc from 310° plus the stem.
         var rg = inner * 0.46f;
         var gp = 9f;
-        // Android: glyphColor(connecting, connected, stopping). The Windows-only
-        // system-proxy mode counts as connected for the glyph.
+        // The Windows-only system-proxy mode counts as connected for the glyph;
+        // a tunnel whose exit test has not answered yet still reads as connecting.
         var glyphColor = UiHelpers.GlyphColor(
-            connecting,
-            FoldedConnected || SysProxyLive(_state),
+            connecting || (FoldedConnected && !_state.ExitConfirmed && !ChainConnected),
+            (FoldedConnected && (_state.ExitConfirmed || ChainConnected)) || SysProxyLive(_state),
             _state.Stopping);
         using (var pen = new Pen(glyphColor, gp)
         {
