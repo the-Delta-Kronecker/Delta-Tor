@@ -91,9 +91,14 @@ public sealed class SendLogDialog : CardForm
         _dialogW = width;
         var innerW = width - Pad * 2;
 
-        var titleH = Measure(_title, DeltaTorTheme.Caption, innerW, _rtl).Height;
+        // The app mark owns the top-left corner, so the title starts to its
+        // right and the body follows below it.
+        var titleX = Pad + AppMarkSize + 12;
+        var titleW = width - titleX - Pad;
+
+        var titleH = Measure(_title, DeltaTorTheme.Caption, titleW, _rtl).Height;
         var y = Pad;
-        _titleRect = new Rectangle(Pad, y, innerW, titleH);
+        _titleRect = new Rectangle(titleX, y, titleW, titleH);
         y += titleH + TitleGap;
 
         var bodyH = Measure(_body, _bodyFont, innerW, _rtl).Height;
@@ -120,9 +125,15 @@ public sealed class SendLogDialog : CardForm
         FinishLayout(width, buttonsTop + ButtonHeight * 2 + ButtonGap);
     }
 
-    // This card leads with its title at (Pad, Pad) and carries no icon, so the
-    // app mark stays off it — the same Delta is on the tray and the exe already.
-    protected override void DrawAppMark(Graphics g) { }
+    // The card carries the DeltaTor mark in its top-left corner, so the title
+    // sits beside it — every startup window says who it belongs to.
+    protected override void DrawAppMark(Graphics g)
+    {
+        using (var path = DrawUtil.RoundedRect(AppMarkRect, AppMarkSize / 2f))
+        using (var fill = new SolidBrush(Color.FromArgb(41, DeltaTorTheme.Accent)))
+            g.FillPath(fill, path);
+        Icons.AppIcon(g, AppMarkRect, DeltaTorTheme.AccentLight);
+    }
 
     protected override void PaintCard(Graphics g)
     {

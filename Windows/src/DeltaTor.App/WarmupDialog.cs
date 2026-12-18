@@ -39,6 +39,7 @@ public sealed class WarmupDialog : CardForm
     private static WarmupStrings S => WarmupStrings.For(Config.Language);
 
     private bool _started;
+    private bool _finished;
     private int _round;
     private int _total = FirstRunWarmup.Rounds;
     private int _percent;
@@ -77,6 +78,15 @@ public sealed class WarmupDialog : CardForm
         // to START bought nothing but a half-seeded pool.
         _start.Visible = true;
 
+        // The window must not be dismissed by anything but the app itself.
+        // A stray click outside, Alt+F4 or the taskbar's close would take the
+        // check away with no way back — the check runs before the main window
+        // exists, so closing it leaves the user with nothing on screen.
+        FormClosing += (_, e) =>
+        {
+            if (!e.Cancel && !_finished) e.Cancel = true;
+        };
+
         AppState.Changed += OnStateChanged;
         Rebuild();
     }
@@ -105,7 +115,11 @@ public sealed class WarmupDialog : CardForm
                 // The check is over: the window has nothing left to report, and the
                 // app is idle so the user can connect. Close rather than sit there
                 // showing a finished bar.
-                if (_started && !AppState.State.WarmupRunning) Close();
+                if (_started && !AppState.State.WarmupRunning)
+                {
+                    _finished = true;
+                    Close();
+                }
             });
         }
         catch (ObjectDisposedException) { }
@@ -194,22 +208,22 @@ public sealed class WarmupDialog : CardForm
         ? new[] { S.RunningLead, S.RunningWhy }
         : new[] { S.Lead, S.Why };
 
-    // Warmup paints its own Globe icon box at (Pad, Pad), so the app mark stays
-    // off the card here — the same Delta is on the tray and the exe already.
-    protected override void DrawAppMark(Graphics g) { }
+    // Warmup shows the DeltaTor mark in its own top-left corner, like every
+    // other startup card — the mark is the app's identity on all of them.
+    protected override void DrawAppMark(Graphics g)
+    {
+        using (var path = DrawUtil.RoundedRect(AppMarkRect, AppMarkSize / 2f))
+        using (var fill = new SolidBrush(Color.FromArgb(41, DeltaTorTheme.Accent)))
+            g.FillPath(fill, path);
+        Icons.AppIcon(g, AppMarkRect, DeltaTorTheme.AccentLight);
+    }
 
     protected override void PaintCard(Graphics g)
     {
         var innerW = Width - Pad * 2;
 
-        // Icon box, same shape as the notice dialogs so the family reads as one.
-        var box = new RectangleF(Pad, Pad, IconBox, IconBox);
-        using (var path = DrawUtil.RoundedRect(box, 11f))
-        using (var fill = new SolidBrush(Color.FromArgb(41, DeltaTorTheme.Accent)))
-            g.FillPath(fill, path);
-        Icons.Globe(g, new RectangleF(
-            box.X + (IconBox - 16) / 2f, box.Y + (IconBox - 16) / 2f, 16f, 16f),
-            DeltaTorTheme.AccentLight);
+        // The app mark's own box in the top-left corner, carrying the title.
+        var box = new RectangleF(AppMarkRect.X, AppMarkRect.Y, AppMarkRect.Width, AppMarkRect.Height);
 
         var rtl = Config.Language == Config.LanguagePersian;
         using (var titleFont = new Font(
@@ -217,7 +231,7 @@ public sealed class WarmupDialog : CardForm
         using (var brush = new SolidBrush(DeltaTorTheme.AccentLight))
         {
             DrawUtil.DrawSpaced(g, _started ? S.RunningTitle : S.Title,
-                titleFont, brush, box.Right + 12f, box.Y + 9f, innerW - IconBox - 12f, 1.5f);
+                titleFont, brush, box.Right + 12f, box.Y + 9f, innerW - AppMarkSize - 12f, 1.5f);
         }
 
         using (var body = new Font(

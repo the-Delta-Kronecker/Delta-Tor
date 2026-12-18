@@ -49,7 +49,7 @@ public abstract class CardForm : Form
     {
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterParent;
-        ShowInTaskbar = false;
+        ShowInTaskbar = true;
         KeyPreview = true;
         AutoScaleMode = AutoScaleMode.None;
         BackColor = DeltaTorTheme.Bg;

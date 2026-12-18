@@ -84,13 +84,13 @@ public sealed class NoticeDialog : CardForm
         MeasureBlocks(width - Pad * 2);
 
         // Header height comes from the title as painted (bold, beside the box).
-        _headerH = IconBox;
+        _headerH = AppMarkSize;
         if (!string.IsNullOrWhiteSpace(_notice.Title))
         {
             using var titleFont = new Font(
                 DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold);
-            var titleW = width - Pad * 2 - IconBox - 12;
-            _headerH = Math.Max(IconBox, Measure(_notice.Title, titleFont, titleW).Height);
+            var titleW = width - Pad * 2 - AppMarkSize - 12;
+            _headerH = Math.Max(AppMarkSize, Measure(_notice.Title, titleFont, titleW).Height);
         }
 
         _blocksTop = Pad + _headerH + 14;
@@ -136,22 +136,21 @@ public sealed class NoticeDialog : CardForm
         Invalidate();
     }
 
-    // Notice paints its own Warn icon at (Pad, Pad), so the app mark stays off
-    // the card here — the same Delta is on the tray and the exe already.
-    protected override void DrawAppMark(Graphics g) { }
+    // Notice carries the DeltaTor mark in its top-left corner, like every
+    // other startup card — the mark is the app's identity on all of them.
+    protected override void DrawAppMark(Graphics g)
+    {
+        using (var path = DrawUtil.RoundedRect(AppMarkRect, AppMarkSize / 2f))
+        using (var fill = new SolidBrush(Color.FromArgb(41, DeltaTorTheme.Accent)))
+            g.FillPath(fill, path);
+        Icons.AppIcon(g, AppMarkRect, DeltaTorTheme.AccentLight);
+    }
 
     protected override void PaintCard(Graphics g)
     {
-        // Icon box + amber title, then the scrolling body.
-        var box = new RectangleF(Pad, Pad, IconBox, IconBox);
-        using (var path = DrawUtil.RoundedRect(box, 11f))
-        {
-            using var fill = new SolidBrush(Color.FromArgb(41, DeltaTorTheme.Amber));
-            g.FillPath(fill, path);
-        }
-        Icons.Warn(g, new RectangleF(
-            box.X + (IconBox - 16) / 2f, box.Y + (IconBox - 16) / 2f, 16f, 16f),
-            DeltaTorTheme.Amber);
+        // The app mark in the top-left corner, the amber title beside it, then
+        // the scrolling body.
+        var box = new RectangleF(AppMarkRect.X, AppMarkRect.Y, AppMarkRect.Width, AppMarkRect.Height);
 
         var rtl = Config.Language == Config.LanguagePersian;
         if (!string.IsNullOrWhiteSpace(_notice.Title))
@@ -159,12 +158,12 @@ public sealed class NoticeDialog : CardForm
             using var font = new Font(
                 DeltaTorTheme.FontFamilyName, DeltaTorTheme.CaptionPt, FontStyle.Bold);
             using var brush = new SolidBrush(DeltaTorTheme.AmberLight);
-            var titleW = _dialogW - Pad * 2 - IconBox - 12;
+            var titleW = _dialogW - Pad * 2 - AppMarkSize - 12;
             // Label-small with letter spacing, as Android draws it; the spaced
             // draw keeps the tracking the style asks for.
             var titleH = Measure(_notice.Title, font, titleW, rtl).Height;
             DrawUtil.DrawSpaced(g, _notice.Title, font, brush,
-                box.Right + 12f, box.Y + (IconBox - titleH) / 2f, titleW, 1.5f);
+                box.Right + 12f, box.Y + (AppMarkSize - titleH) / 2f, titleW, 1.5f);
         }
 
         // Body rows: clipped to the viewport, translated by the scroll offset so

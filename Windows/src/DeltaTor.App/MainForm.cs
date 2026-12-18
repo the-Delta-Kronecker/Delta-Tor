@@ -1246,8 +1246,11 @@ public sealed class MainForm : Form
         // Panel stack, top to bottom: action pills, the two stat cards (one
         // row), the two info pills and the transport card. Every row is
         // counted once — an extra statH here left a dead gap under the panel.
-        var total = 4f + pillsH + statH + 6f + infoH + 9f + transportH + 4f;
-        var y = ClientSize.Height - total + 4f;
+        // Transport card needs a bottom gap so it doesn't sit flush against the
+        // window edge (Android TransportSheet has BottomGap = 12dp).
+        const float transportBottomGap = 12f;
+        var total = 4f + pillsH + statH + 6f + infoH + 9f + transportH + transportBottomGap;
+        var y = ClientSize.Height - total;
 
         _pillActionRect = RectangleF.Empty;
         _pillDisconnectRect = RectangleF.Empty;
@@ -1432,23 +1435,37 @@ public sealed class MainForm : Form
 
         // Use bodyFont for label height (matches Android's labelSmall style)
         var labelLine = g.MeasureString("A", bodyFont).Height;
-        var rowH = Math.Max(13f, labelLine);
+
+        // Label: "Transport: WebTunnel ▼"
+        // The whole row (dot + gap + label) is centred in the card, as Android's
+        // Box(contentAlignment = Center) does it.
+        var displayName = GetTransportDisplayName(transportMode);
+        const float dotSize = 7f;
+        const float dotGap = 7f;
+        const float spacing = 1.2f;
+        // The row keeps the card's own side padding, so a long transport name
+        // is ellipsized instead of running past the card's edge.
+        var labelMaxW = rect.Width - 24f - dotSize - dotGap;
+        var label = DrawUtil.Ellipsize(
+            $"Transport: {displayName} ▼", bodyFont, spacing, labelMaxW);
+        // The drawn width is the GDI advance plus the letter spacing, so it is
+        // SpacedWidth and not MeasureString (which returns ink plus padding).
+        var labelW = DrawUtil.SpacedWidth(label, bodyFont, spacing);
+        var rowW = dotSize + dotGap + labelW;
+        var rowX = rect.X + (rect.Width - rowW) / 2f;
 
         // Coloured dot (7dp in Android)
         var dotColor = GetTransportDotColor(transportMode);
-        var dotX = rect.X + 12f;
-        var dotY = rect.Y + (rect.Height - 7f) / 2f;
-        using (var dotPath = DrawUtil.RoundedRect(new RectangleF(dotX, dotY, 7f, 7f), 3.5f))
+        var dotX = rowX;
+        var dotY = rect.Y + (rect.Height - dotSize) / 2f;
+        using (var dotPath = DrawUtil.RoundedRect(new RectangleF(dotX, dotY, dotSize, dotSize), 3.5f))
         using (var dotBrush = new SolidBrush(dotColor))
             g.FillPath(dotBrush, dotPath);
 
-        // Label: "Transport: WebTunnel ▼"
-        var displayName = GetTransportDisplayName(transportMode);
-        var label = $"Transport: {displayName} ▼";
-        var labelX = dotX + 7f + 8f;
+        var labelX = dotX + dotSize + dotGap;
         using (var brush = new SolidBrush(DeltaTorTheme.Text))
             DrawUtil.DrawSpaced(g, label, bodyFont, brush,
-                labelX, rect.Y + (rect.Height - labelLine) / 2f, rect.Width - labelX - 12f, 1.2f);
+                labelX, rect.Y + (rect.Height - labelLine) / 2f, labelMaxW, spacing);
     }
 
     private static string GetTransportDisplayName(string mode) => mode switch

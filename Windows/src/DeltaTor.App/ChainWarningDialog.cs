@@ -85,8 +85,12 @@ public sealed class ChainWarningDialog : CardForm
         _dialogW = width;
         var innerW = width - Pad * 2;
 
-        // No icon on this card: the title leads, in DeltaTor.Text.
-        var titleH = Measure(TitleText, _titleFont, innerW).Height;
+        // The app mark owns the top-left corner, so the title starts to its
+        // right and the body follows below it.
+        var titleX = Pad + AppMarkSize + 12;
+        var titleW = width - titleX - Pad;
+
+        var titleH = Measure(TitleText, _titleFont, titleW).Height;
         var bodyTop = Pad + titleH + TitleGap;
         var bodyH = Measure(BodyText, DeltaTorTheme.Body, innerW).Height;
         var buttonsTop = bodyTop + bodyH + 18;
@@ -95,16 +99,24 @@ public sealed class ChainWarningDialog : CardForm
         FinishLayout(width, buttonsTop + ButtonHeight);
     }
 
-    // This card leads with its title at (Pad, Pad) and carries no icon, so the
-    // app mark stays off it — the same Delta is on the tray and the exe already.
-    protected override void DrawAppMark(Graphics g) { }
+    // The card carries the DeltaTor mark in its top-left corner, so the title
+    // sits beside it — every startup window says who it belongs to.
+    protected override void DrawAppMark(Graphics g)
+    {
+        using (var path = DrawUtil.RoundedRect(AppMarkRect, AppMarkSize / 2f))
+        using (var fill = new SolidBrush(Color.FromArgb(41, DeltaTorTheme.Accent)))
+            g.FillPath(fill, path);
+        Icons.AppIcon(g, AppMarkRect, DeltaTorTheme.AccentLight);
+    }
 
     protected override void PaintCard(Graphics g)
     {
         var innerW = _dialogW - Pad * 2;
-        var titleH = Measure(TitleText, _titleFont, innerW).Height;
+        var titleX = Pad + AppMarkSize + 12;
+        var titleW = _dialogW - titleX - Pad;
+        var titleH = Measure(TitleText, _titleFont, titleW).Height;
         Draw(g, TitleText, _titleFont,
-            new Rectangle(Pad, Pad, innerW, titleH), DeltaTorTheme.Text);
+            new Rectangle(titleX, Pad, titleW, titleH), DeltaTorTheme.Text);
 
         var bodyTop = Pad + titleH + TitleGap;
         var bodyH = Measure(BodyText, DeltaTorTheme.Body, innerW).Height;
