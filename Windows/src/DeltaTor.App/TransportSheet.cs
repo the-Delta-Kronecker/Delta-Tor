@@ -53,6 +53,19 @@ public sealed class TransportSheet : Form
     private float _scroll;
     private float _contentH;
 
+    // ---- slide animation ----------------------------------------------------
+    private const int SlideMs = 240;
+    private readonly System.Windows.Forms.Timer _slide = new() { Interval = 15 };
+    private Rectangle _ownerClient;   // screen coordinates
+    private int _slideX;
+    private int _slideFromY;
+    private int _slideToY;
+    private int _finalY;
+    private long _slideStart;
+    private bool _closing;
+    private bool _finished;
+    private DialogResult _pendingResult = DialogResult.None;
+
     // Layout, rebuilt on every tick: the sheet is opened for a moment and the
     // probe results land while it is up.
     private readonly List<Node> _nodes = new();
@@ -76,6 +89,7 @@ public sealed class TransportSheet : Form
         _subH = TextRenderer.MeasureText("A", _subFont).Height;
         _nameH = TextRenderer.MeasureText("A", _nameFont).Height;
         _headerH = _titleH + 4 + _subH;
+        _slide.Tick += (_, _) => SlideFrame();
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -99,23 +113,130 @@ public sealed class TransportSheet : Form
 
         if (owner is not null)
         {
-            var client = owner.RectangleToScreen(owner.ClientRectangle);
-            Location = new Point(
-                client.Left + (client.Width - Width) / 2,
-                client.Bottom - Height - BottomGap);
+            _ownerClient = owner.RectangleToScreen(owner.ClientRectangle);
+            _slideX = _ownerClient.Left + (_ownerClient.Width - Width) / 2;
+            _finalY = _ownerClient.Bottom - Height - BottomGap;
+            // Start fully below the owner's bottom edge, clipped so nothing
+            // paints outside the app until OnShown starts sliding it in.
+            Location = new Point(_slideX, _ownerClient.Bottom);
+            UpdateSlideClip();
+        }
+        else
+        {
+            _finalY = Top;
+            ApplyFinalRegion();
         }
 
-        // Only Windows 10 needs a clip region; on Windows 11 DWM rounds the
-        // window itself (see CardChrome) and a region would just add an aliased
-        // edge on top of the smooth one.
+        Rebuild();
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        if (Owner is null) return;
+        _closing = false;
+        _finished = false;
+        _pendingResult = DialogResult.None;
+        _slideFromY = _ownerClient.Bottom;
+        _slideToY = _finalY;
+        _slideStart = Environment.TickCount64;
+        _slide.Start();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        // A close that did not come through CloseAnimated (Alt+F4, for
+        // instance) still plays the slide-down before the window goes away.
+        if (!_finished && Owner is not null)
+        {
+            e.Cancel = true;
+            if (!_closing) CloseAnimated(DialogResult.Cancel);
+            return;
+        }
+        base.OnFormClosing(e);
+    }
+
+    private void SlideFrame()
+    {
+        var p = Math.Min(1f, (Environment.TickCount64 - _slideStart) / (double)SlideMs);
+        var t = Easing.FastOutSlowIn((float)p);
+        var y = (int)Math.Round(_slideFromY + (_slideToY - _slideFromY) * t);
+        if (Location.Y != y) Location = new Point(_slideX, y);
+        UpdateSlideClip();
+        if (p < 1f) return;
+
+        _slide.Stop();
+        if (_closing)
+        {
+            _finished = true;
+            var old = Region;
+            Region = null;
+            old?.Dispose();
+            var result = _pendingResult;
+            _pendingResult = DialogResult.None;
+            if (result != DialogResult.None) DialogResult = result;
+            if (!IsDisposed) Close();
+        }
+        else
+        {
+            Location = new Point(_slideX, _finalY);
+            ApplyFinalRegion();
+        }
+    }
+
+    private void CloseAnimated(DialogResult result)
+    {
+        if (_closing || _finished) return;
+        if (Owner is null || _ownerClient.Width <= 0)
+        {
+            _finished = true;
+            if (result != DialogResult.None) DialogResult = result;
+            Close();
+            return;
+        }
+        _closing = true;
+        _pendingResult = result;
+        _slideX = Location.X;
+        _slideFromY = Location.Y;
+        _slideToY = _ownerClient.Bottom;
+        _slideStart = Environment.TickCount64;
+        _slide.Start();
+    }
+
+    /// <summary>Shape the window while it is sliding, cropped to the owner's
+    /// client area so the sheet disappears under the app's bottom edge rather
+    /// than over the desktop below it.</summary>
+    private void UpdateSlideClip()
+    {
+        if (_ownerClient.Width <= 0) return;
+        var local = new Rectangle(
+            _ownerClient.Left - Left,
+            _ownerClient.Top - Top,
+            _ownerClient.Width,
+            _ownerClient.Height);
+        using var path = DrawUtil.RoundedRect(
+            new RectangleF(0f, 0f, Width, Height), 8f);
+        var next = new Region(path);
+        next.Intersect(local);
+        var old = Region;
+        Region = next;
+        old?.Dispose();
+    }
+
+    private void ApplyFinalRegion()
+    {
+        var old = Region;
         if (CardChrome.UseRegionClip)
         {
             using var path = DrawUtil.RoundedRect(
                 new RectangleF(0f, 0f, Width, Height), 8f);
             Region = new Region(path);
         }
-
-        Rebuild();
+        else
+        {
+            Region = null;
+        }
+        old?.Dispose();
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -127,6 +248,11 @@ public sealed class TransportSheet : Form
     {
         if (disposing)
         {
+            _slide.Stop();
+            _slide.Dispose();
+            var old = Region;
+            Region = null;
+            old?.Dispose();
             _titleFont.Dispose();
             _subFont.Dispose();
             _nameFont.Dispose();
@@ -168,6 +294,7 @@ public sealed class TransportSheet : Form
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
+        if (_closing) return;
         var max = Math.Max(0f, _contentH - ListHeight);
         if (max <= 0f) return;
         _scroll = Math.Clamp(_scroll - e.Delta / 120f * 60f, 0f, max);
@@ -177,12 +304,11 @@ public sealed class TransportSheet : Form
     protected override void OnMouseClick(MouseEventArgs e)
     {
         base.OnMouseClick(e);
-        if (e.Button != MouseButtons.Left) return;
+        if (e.Button != MouseButtons.Left || _closing) return;
 
         if (_closeRect.Contains(e.Location))
         {
-            DialogResult = DialogResult.Cancel;
-            Close();
+            CloseAnimated(DialogResult.Cancel);
             return;
         }
 
@@ -193,8 +319,7 @@ public sealed class TransportSheet : Form
         {
             if (cy < node.Y || cy >= node.Y + node.H) continue;
             PickedMode = node.Value;
-            DialogResult = DialogResult.OK;
-            Close();
+            CloseAnimated(DialogResult.OK);
             return;
         }
     }
@@ -202,9 +327,8 @@ public sealed class TransportSheet : Form
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.KeyCode != Keys.Escape) return;
-        DialogResult = DialogResult.Cancel;
-        Close();
+        if (e.KeyCode != Keys.Escape || _closing) return;
+        CloseAnimated(DialogResult.Cancel);
     }
 
     // ---- painting -----------------------------------------------------------
