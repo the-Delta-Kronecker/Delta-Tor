@@ -15,12 +15,11 @@ namespace DeltaTor.Core;
 /// out -- see ParallelTorManager.Race's finally). The connect the user waits
 /// for then starts with those bridges in front of the list.
 ///
-/// Six rounds, three cores each, and a 10-second cap per round: about a minute
+/// Six rounds, four cores each, and a 10-second cap per round: about a minute
 /// end to end, which is what the dialog tells the user to expect. Every round
-/// races the Combined-Bridge plan -- the same mode a fresh install connects with,
-/// which covers vanilla, obfs4 and webtunnel at once -- as three independent cores
-/// side by side, so the pool is seeded from one plan explored three ways rather
-/// than one ordering of it.
+/// races vanilla, obfs4, webtunnel and combined as four independent cores side
+/// by side, so each pool is seeded independently rather than from one ordering
+/// of a single list.
 ///
 /// First run only, and the decision is frozen once, at launch, from
 /// <see cref="Config.FirstRunNoticeShown"/>: a fresh install has not shown the
@@ -39,18 +38,16 @@ public static class FirstRunWarmup
     /// <summary>
     /// The transports every round races, side by side, in this order.
     ///
-    /// Two webtunnel runners and one obfs4: webtunnel is the one that gets through
-    /// most reliably here, so it gets two goes with different shuffles of its list
-    /// at once, and obfs4 is the fallback that covers the network where webtunnel
-    /// is blocked. All three start together -- the check is measuring which paths
-    /// work right now, and a stagger would spend its ten-second windows proving the
-    /// same thing more slowly. The duplicate takes the `~2` copy name so its data
-    /// directory and log are its own, and both file under `webtunnel`.
+    /// One runner per transport -- vanilla, obfs4, webtunnel and combined -- so
+    /// each pool is seeded independently. All four start together -- the check is
+    /// measuring which paths work right now, and a stagger would spend its
+    /// ten-second windows proving the same thing more slowly.
     /// </summary>
     private static readonly IReadOnlyList<string> Plan = new[]
     {
-        ParallelTorManager.TransportCombined,
-        ParallelTorManager.TransportCombined,
+        ParallelTorManager.TransportVanilla,
+        ParallelTorManager.TransportObfs4,
+        ParallelTorManager.TransportWebtunnel,
         ParallelTorManager.TransportCombined
     };
 

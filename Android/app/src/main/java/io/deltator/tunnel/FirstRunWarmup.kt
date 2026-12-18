@@ -19,12 +19,11 @@ import kotlinx.coroutines.CancellationException
  * ParallelTorManager.race's finally). The connect the user waits for then
  * starts with those bridges in front of the list.
  *
- * Six rounds, three cores each, and a 10-second cap per round: about a minute
+ * Six rounds, four cores each, and a 10-second cap per round: about a minute
  * end to end, which is what the screen tells the user to expect. Every round
- * races [PLAN] -- two webtunnel runners with different shuffles of the same list,
- * plus one obfs4 -- as three cores side by side, so the pool is seeded from the
- * transports that get through here most often rather than from a single ordering
- * of one list.
+ * races [PLAN] -- vanilla, obfs4, webtunnel and combined -- as four cores side
+ * by side, so the pool is seeded from each transport rather than from a single
+ * ordering of one list.
  *
  * First run only, and the decision is frozen once, at application start, from
  * [Config.firstRunNoticeShown]: a fresh install has not shown the notice yet, an
@@ -41,16 +40,15 @@ object FirstRunWarmup {
     /**
      * The transports every round races, side by side, in this order.
      *
-     * Two webtunnel runners and one obfs4: webtunnel is the one that gets through
-     * most reliably here, so it gets two goes with different shuffles of its list
-     * at once, and obfs4 is the fallback that covers the network where webtunnel is
-     * blocked. All three start together -- the check is measuring which paths work
-     * right now, and a stagger would spend its ten-second windows proving the same
-     * thing more slowly.
+     * One runner per transport -- vanilla, obfs4, webtunnel and combined -- so
+     * each pool is seeded independently. All four start together -- the check is
+     * measuring which paths work right now, and a stagger would spend its
+     * ten-second windows proving the same thing more slowly.
      */
     private val PLAN = listOf(
-        ParallelTorManager.TRANSPORT_COMBINED,
-        ParallelTorManager.TRANSPORT_COMBINED,
+        ParallelTorManager.TRANSPORT_VANILLA,
+        ParallelTorManager.TRANSPORT_OBFS4,
+        ParallelTorManager.TRANSPORT_WEBTUNNEL,
         ParallelTorManager.TRANSPORT_COMBINED
     )
 
