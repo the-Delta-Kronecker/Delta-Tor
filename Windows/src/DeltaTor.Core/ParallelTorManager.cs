@@ -79,9 +79,7 @@ public static partial class ParallelTorManager
     {
         TransportVanilla,
         TransportObfs4,
-        TransportWebtunnel,
-        TransportMeekLite,
-        TransportDnstt
+        TransportWebtunnel
     };
 
     /// <summary>

@@ -74,7 +74,7 @@ public static class BridgeStore
     }
 
     /// <summary>
-    /// How many bridges Combined-Bridge covers: every cached list except fresh,
+    /// How many bridges Combined-Bridge covers: vanilla, obfs4 and webtunnel,
     /// counted once each.
     /// </summary>
     public static int CombinedCount()
