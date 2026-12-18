@@ -124,7 +124,7 @@ public sealed class MainForm : Form
 
         Controls.Add(_drawer);
         // The drawer is a child window and covers the painted pills; this
-        // repaint puts them back on the first frame after it has slid away.
+        // repaint puts them back once it has been hidden.
         _drawer.Closed += () => Invalidate();
         // The chain card moved into the drawer; the drawer closes itself and
         // then this runs, so its notice/sheet is never stacked over it.

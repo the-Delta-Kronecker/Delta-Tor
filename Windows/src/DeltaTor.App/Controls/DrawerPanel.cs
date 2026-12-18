@@ -147,13 +147,9 @@ public sealed partial class DrawerPanel : Panel
         Height = 46, Radius = 13f, LabelPt = DeltaTorTheme.SmallPt,
         FlatFill = true
     };
-    private readonly System.Windows.Forms.Timer _slide = new() { Interval = 15 };
     private readonly System.Windows.Forms.Timer _sync = new() { Interval = 1000 };
     private bool _open;
-    private bool _closing;
     private Action? _afterClose;
-    private long _slideStart;
-    private float _slideFrom;
 
     public DrawerPanel()
     {
@@ -193,7 +189,6 @@ public sealed partial class DrawerPanel : Panel
             _emojiLineH = mg.MeasureString("A", _fEmoji).Height;
         }
 
-        _slide.Tick += (_, _) => SlideFrame();
         // The capacity table and the country list arrive in the background
         // and raise no event of their own, so an open drawer rebuilds from
         // live data once a second instead of sitting stale.
@@ -233,7 +228,6 @@ public sealed partial class DrawerPanel : Panel
     {
         if (disposing)
         {
-            _slide.Dispose();
             _sync.Dispose();
             _fSection.Dispose();
             _fSummary.Dispose();
@@ -271,11 +265,17 @@ public sealed partial class DrawerPanel : Panel
         Invalidate();
     }
 
-    /// <summary>Slide in from the left (ModalNavigationDrawer's open).</summary>
+    /// <summary>Show the drawer immediately (ModalNavigationDrawer's open).
+    ///
+    /// The slide this used to run moved a full-window child every 15 ms, and
+    /// every step exposed a strip of the main form underneath, so Windows
+    /// repainted the whole main screen (ring, cards, pills) on each frame in
+    /// addition to the drawer. Opening straight to its final position removes
+    /// that per-frame double paint and the lag it caused.</summary>
     public void Open()
     {
         _sync.Start();
-        if (_open && !_closing)
+        if (_open)
         {
             Focus();
             return;
@@ -283,50 +283,36 @@ public sealed partial class DrawerPanel : Panel
         if (Parent != null)
             SetBounds(0, 0, Parent.ClientSize.Width, Parent.ClientSize.Height);
         _open = true;
-        _closing = false;
+        Left = 0;
         Visible = true;
-        Left = -Width;
         Focus();
         MarkDirty();
-        _slideFrom = Left;
-        _slideStart = Environment.TickCount64;
-        _slide.Start();
         Invalidate();
     }
 
-    /// <summary>Slide back out (close, Esc, or the close box).</summary>
+    /// <summary>Hide the drawer (close, Esc, or the close box).</summary>
     public void Close()
     {
         if (!_open) return;
         _open = false;
-        _closing = true;
         _drop = null;
-        _slideFrom = Left;
-        _slideStart = Environment.TickCount64;
-        _slide.Start();
-    }
-
-    private void SlideFrame()
-    {
-        var p = (Environment.TickCount64 - _slideStart) / 250.0;
-        if (p >= 1.0)
+        Visible = false;
+        _sync.Stop();
+        Closed?.Invoke();
+        // A chain tap queued by the drawer runs only after the sheet is gone:
+        // the notice or sheet it raises must not open inside the click that
+        // closed the drawer.
+        var after = _afterClose;
+        _afterClose = null;
+        if (after == null) return;
+        if (IsHandleCreated)
         {
-            p = 1.0;
-            _slide.Stop();
+            try { BeginInvoke(after); }
+            catch (InvalidOperationException) { after(); }
         }
-        var t = Easing.FastOutSlowIn((float)p);
-        var target = _closing ? -Width : 0f;
-        Left = (int)(_slideFrom + (target - _slideFrom) * t);
-        if (_closing && p >= 1.0)
+        else
         {
-            Visible = false;
-            _sync.Stop();
-            Closed?.Invoke();
-            // A chain tap queued by the drawer runs only now: the notice or
-            // sheet it raises must not open while the sheet is still sliding.
-            var after = _afterClose;
-            _afterClose = null;
-            after?.Invoke();
+            after();
         }
     }
 
