@@ -252,19 +252,35 @@ public sealed class TransportSheet : Form
 
     private void DrawHeader(Graphics g)
     {
-        // Close affordance (the Windows stand-in for a swipe-down): a small ✕
-        // at the top-right, on the handle row.
-        _closeRect = new RectangleF(Width - Pad - 16f, 2f, 16f, 16f);
-        Icons.Close(g, _closeRect, DeltaTorTheme.Muted);
+        // Close affordance (the Windows stand-in for a swipe-down): the same
+        // 36dp Surface tile with a BorderLight hairline and 12dp radius the
+        // drawer uses, centred in the header row at the right.
+        const float box = 36f;
+        _closeRect = new RectangleF(
+            Width - Pad - box, HeaderY + (_headerH - box) / 2f, box, box);
+        var tile = new RectangleF(
+            _closeRect.X + 0.5f, _closeRect.Y + 0.5f, box - 1f, box - 1f);
+        using (var path = DrawUtil.RoundedRect(tile, 12f))
+        {
+            using var fill = new SolidBrush(DeltaTorTheme.Surface);
+            g.FillPath(fill, path);
+            using var pen = new Pen(DeltaTorTheme.BorderLight);
+            g.DrawPath(pen, path);
+        }
+        Icons.Close(g, new RectangleF(
+            _closeRect.X + (box - 13f) / 2f,
+            _closeRect.Y + (box - 13f) / 2f, 13f, 13f),
+            DeltaTorTheme.Text);
 
+        var textW = Width - Pad * 2f - box - 12f;
         using (var brush = new SolidBrush(DeltaTorTheme.Text))
             DrawUtil.DrawSpaced(g, "TRANSPORT", _titleFont, brush,
-                Pad, HeaderY, Width - Pad * 2f - 60f, 1.6f);
+                Pad, HeaderY, textW, 1.6f);
 
         var subtitle = "Pick how Tor connects. Auto tries transports one by one.";
         using (var brush = new SolidBrush(DeltaTorTheme.Muted))
             DrawUtil.DrawSpaced(g, subtitle, _subFont, brush,
-                Pad, HeaderY + _titleH + 4f, Width - Pad * 2f, 0f);
+                Pad, HeaderY + _titleH + 4f, textW, 0f);
     }
 
     private void DrawBody(Graphics g)
