@@ -1253,12 +1253,16 @@ public sealed class MainForm : Form
         var statValueLine = g.MeasureString("A", statValueBold).Height;
         var infoValueLine = g.MeasureString("A", infoValueBold).Height;
 
+        // Windows-only tweak: the bottom boxes are two thirds of their
+        // Android-parity height, with their inner stacks tightened to match.
+        const float BoxScale = 2f / 3f;
         // InfoPill: 7dp padding, label, 3dp, value, 7dp (MainActivity 3224).
-        var infoH = 7f + labelLine + 3f + infoValueLine + 7f;
+        var infoH = (7f + labelLine + 3f + infoValueLine + 7f) * BoxScale;
         // StatCard: 8dp padding, the 15dp arrow row, 4dp, value, 8dp.
-        var statH = 8f + Math.Max(15f, labelLine) + 4f + statValueLine + 8f;
+        var statH = (8f + Math.Max(15f, labelLine) + 4f + statValueLine + 8f) * BoxScale;
         // Android's transport button is a fixed 40dp row (MainActivity 2771).
-        var transportH = 40f;
+        var transportH = 40f * BoxScale;
+        var pillH = 40f * BoxScale;
         var busy = s.Connecting || s.Stopping;
         _proxyLive = s.SocksEndpoint.Length > 0;
 
@@ -1271,9 +1275,9 @@ public sealed class MainForm : Form
         // In proxy mode it becomes the endpoint pill instead of a lying
         // START VPN the engine would decline.
         var pillsVisible = s.Connected || s.TorRunning || s.Stopping;
-        // GradientPill's default height is 40dp, and Android puts an 8dp
-        // spacer under the row.
-        var pillsH = pillsVisible ? 40f + 8f : 0f;
+        // GradientPill's default height is 40dp (scaled like the boxes), and
+        // Android puts an 8dp spacer under the row.
+        var pillsH = pillsVisible ? pillH + 8f : 0f;
         // Panel stack, top to bottom: action pills, the two stat cards (one
         // row), the two info pills and the transport card, with Android's
         // 4 / 8 / 9 / 12 dp around and between them.
@@ -1315,13 +1319,13 @@ public sealed class MainForm : Form
             // Draw the full pills (the clip above trims a scrolled-away part)
             // and keep only the visible intersection for the hit test, so a
             // half-scrolled pill cannot be clipped into a shorter shape.
-            var actionPill = new RectangleF(padX, y, halfW, 40f);
-            var disconnectPill = new RectangleF(padX + halfW + 10f, y, halfW, 40f);
+            var actionPill = new RectangleF(padX, y, halfW, pillH);
+            var disconnectPill = new RectangleF(padX + halfW + 10f, y, halfW, pillH);
             _pillActionRect = VisiblePart(actionPill);
             _pillDisconnectRect = VisiblePart(disconnectPill);
             DrawPill(g, actionPill, actionLabel, !busy);
             DrawPill(g, disconnectPill, "DISCONNECT", !busy);
-            y += 40f + 8f;
+            y += pillH + 8f;
         }
 
         // Speed: live on the home screen itself, not only in a notification.
@@ -1475,23 +1479,30 @@ public sealed class MainForm : Form
         }
 
         var labelLine = g.MeasureString("A", capFont).Height;
-        var rowH = Math.Max(15f, labelLine); // the arrow row's own height
-        var rowY = y + 8f;
+        var valueLine = g.MeasureString("A", valueFont).Height;
+        // The card is two thirds of Android's height, so the stack is
+        // vertically centred in it with a 1px gap between the two lines and
+        // the arrows shrunk to match the reduced row.
+        const float lineGap = 1f;
+        var rowH = labelLine;
+        var padY = (h - rowH - lineGap - valueLine) / 2f;
+        var rowY = y + padY;
+        var arrow = Math.Min(15f, Math.Max(8f, rowH * 0.75f));
 
-        // Android: ArrowIcon(15dp) up, ArrowIcon(15dp) down — no gap between
-        // them — then a 7dp spacer before the label.
-        Icons.Arrow(g, new RectangleF(x + 12f, rowY + (rowH - 15f) / 2f, 15f, 15f),
+        // Android: ArrowIcon up, ArrowIcon down — no gap between them — then
+        // a 7dp spacer before the label.
+        Icons.Arrow(g, new RectangleF(x + 12f, rowY + (rowH - arrow) / 2f, arrow, arrow),
             accent, true);
-        Icons.Arrow(g, new RectangleF(x + 12f + 15f, rowY + (rowH - 15f) / 2f, 15f, 15f),
+        Icons.Arrow(g, new RectangleF(x + 12f + arrow, rowY + (rowH - arrow) / 2f, arrow, arrow),
             accent, false);
 
-        var labelX = x + 12f + 15f + 15f + 7f;
+        var labelX = x + 12f + arrow * 2f + 7f;
         using (var brush = new SolidBrush(DeltaTorTheme.Muted))
             DrawUtil.DrawSpaced(g, label, capFont, brush,
-                labelX, rowY + (rowH - labelLine) / 2f, x + w - 12f - labelX, 1.2f);
+                labelX, rowY, x + w - 12f - labelX, 1.2f);
         using (var brush = new SolidBrush(DeltaTorTheme.Text))
             DrawUtil.DrawSpaced(g, value, valueFont, brush,
-                x + 12f, rowY + rowH + 4f, w - 24f, 0.4f);
+                x + 12f, rowY + rowH + lineGap, w - 24f, 0.4f);
     }
 
     /// <summary>Transport card (MainActivity 2739): StatCard style with coloured
@@ -1591,19 +1602,24 @@ public sealed class MainForm : Form
         }
 
         var labelLine = g.MeasureString(label, capFont).Height;
+        var valueLine = g.MeasureString("A", valueFont).Height;
+        // The pill is two thirds of Android's height: the label and value stay
+        // stacked, with whatever room is left split into a small gap and a
+        // centred top/bottom padding.
+        var stackGap = Math.Max(0f, Math.Min(3f, h - labelLine - valueLine));
+        var padY = (h - labelLine - valueLine - stackGap) / 2f;
         using (var brush = new SolidBrush(DeltaTorTheme.Muted))
-            DrawUtil.DrawSpaced(g, label, capFont, brush, x + 12f, y + 7f, w - 24f, 1.2f);
+            DrawUtil.DrawSpaced(g, label, capFont, brush, x + 12f, y + padY, w - 24f, 1.2f);
 
         // The value may lead with a flag emoji (EXIT): draw it as an image
         // (emoji render as "DE" without the emoji font) and shift the text,
         // keeping the emoji only when no image ships for the code.
-        var valueY = y + 7f + labelLine + 3f;
+        var valueY = y + padY + labelLine + stackGap;
         var valueX = x + 12f;
         var valueText = value;
         var probe = value;
         if (UiHelpers.TrySplitFlag(ref probe, out var flagCode))
         {
-            var valueLine = g.MeasureString("A", valueFont).Height;
             var drew = flagCode == "--";
             if (drew)
                 Icons.Globe(g, new RectangleF(valueX + 1f,
@@ -1652,7 +1668,8 @@ public sealed class MainForm : Form
         var color = enabled ? DeltaTorTheme.Text : Color.FromArgb(102, DeltaTorTheme.Text);
         using var font = new Font(
             DeltaTorTheme.FontFamilyName, DeltaTorTheme.BodyPt, FontStyle.Bold);
-        var spacing = rect.Height * (1.2f / 40f);
+        // GradientPill pins 1.2sp tracking whatever the pill height.
+        const float spacing = 1.2f;
         var inner = new RectangleF(rect.X + 6f, rect.Y, rect.Width - 12f, rect.Height);
         using var textBrush = new SolidBrush(color);
         DrawUtil.DrawSpacedCentered(g, label, font, textBrush, inner, spacing);
