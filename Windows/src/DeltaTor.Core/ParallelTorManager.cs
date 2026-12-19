@@ -31,7 +31,6 @@ public static partial class ParallelTorManager
     public const string TransportDirect = "direct";
     public const string TransportMemory = "memory";
     public const string TransportMeekLite = "meek_lite";
-    public const string TransportDnstt = "dnstt";
 
     /// <summary>Selectable connect modes. <see cref="TransportMemory"/> is a runner, not a mode.</summary>
     public const string TransportAuto = "auto";
@@ -45,7 +44,6 @@ public static partial class ParallelTorManager
         TransportObfs4,
         TransportMeekLite,
         TransportSnowflake,
-        TransportDnstt,
         TransportCombined,
         TransportAuto,
         TransportFresh,
@@ -169,8 +167,7 @@ public static partial class ParallelTorManager
                 $"{BridgeBaseUrl}/webtunnel_ipv6_72h.txt",
                 $"{BridgeBaseUrl}/vanilla_ipv6_72h.txt"
             },
-            [TransportMeekLite] = new[] { $"{BridgeBaseUrl}/meek-azure.txt" },
-            [TransportDnstt] = new[] { $"{BridgeBaseUrl}/dnstt.txt" }
+            [TransportMeekLite] = new[] { $"{BridgeBaseUrl}/meek-azure.txt" }
         };
 
     /// <summary>
@@ -286,8 +283,6 @@ public static partial class ParallelTorManager
             [MemoryNameFor(TransportFresh)] = basePort + 13,
             [TransportCombined] = basePort + 14,
             [MemoryNameFor(TransportCombined)] = basePort + 15,
-            [TransportDnstt] = basePort + 16,
-            [MemoryNameFor(TransportDnstt)] = basePort + 17,
             [TransportMeekLite] = basePort + 18,
             [MemoryNameFor(TransportMeekLite)] = basePort + 19
         };

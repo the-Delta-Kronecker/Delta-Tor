@@ -256,7 +256,7 @@ public static class BridgeMemory
     private static readonly Regex Whitespace = new(@"\s+", RegexOptions.Compiled);
 
     private static readonly HashSet<string> PluggablePrefixes = new(StringComparer.Ordinal)
-        { "obfs4", "webtunnel", "snowflake", "meek_lite", "meek", "dnstt" };
+        { "obfs4", "webtunnel", "snowflake", "meek_lite", "meek" };
 
     /// <summary>Transports that keep their own memory pool.</summary>
     public static readonly IReadOnlyList<string> Transports = new[]
@@ -265,7 +265,6 @@ public static class BridgeMemory
         ParallelTorManager.TransportObfs4,
         ParallelTorManager.TransportWebtunnel,
         ParallelTorManager.TransportSnowflake,
-        ParallelTorManager.TransportDnstt,
         ParallelTorManager.TransportMeekLite,
         ParallelTorManager.TransportFresh,
         ParallelTorManager.TransportCombined,

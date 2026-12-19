@@ -181,7 +181,6 @@ public sealed record BridgeState
     public int Obfs4 { get; init; }
     public int Webtunnel { get; init; }
     public int Snowflake { get; init; }
-    public int Dnstt { get; init; }
     public int MeekLite { get; init; }
     public int Fresh { get; init; }
     public int Combined { get; init; }

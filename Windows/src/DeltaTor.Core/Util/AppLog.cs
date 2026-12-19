@@ -127,9 +127,9 @@ public static class AppLog
     /// <summary>Tags whose messages contain sensitive config details (hosts, ports, credentials).</summary>
     private static readonly HashSet<string> SensitiveTags = new()
     {
-        "HevSocks5Tunnel", "SlipstreamSocksBridge", "DnsttSocksBridge", "SshTunnelBridge",
+        "HevSocks5Tunnel", "SlipstreamSocksBridge", "SshTunnelBridge",
         "SlipNetVpnService", "KotlinTunnelManager", "NaiveSocksBridge", "TorSocksBridge",
-        "SlipstreamBridge", "DnsttBridge", "NaiveBridge", "VpnRepositoryImpl", "VaydnsBridge",
+        "SlipstreamBridge", "NaiveBridge", "VpnRepositoryImpl", "VaydnsBridge",
         "DnsResolverProber", "DohBridge", "HttpProxyServer", "ProxyHttpConnect",
         "ProxyWebSocket", "TlsSocketFactory", "NaiveSocksProxy", "PayloadSocketFactory",
         "DomainRouter", "DnsDoHProxy"

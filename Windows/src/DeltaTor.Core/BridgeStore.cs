@@ -137,7 +137,6 @@ public static class BridgeStore
             Obfs4 = Get(ParallelTorManager.TransportObfs4),
             Webtunnel = Get(ParallelTorManager.TransportWebtunnel),
             Snowflake = Get(ParallelTorManager.TransportSnowflake),
-            Dnstt = Get(ParallelTorManager.TransportDnstt),
             MeekLite = Get(ParallelTorManager.TransportMeekLite),
             Fresh = Get(ParallelTorManager.TransportFresh),
             Combined = CombinedCount(),

@@ -1086,7 +1086,7 @@ public sealed partial class TorRunner
         if (parts.Length < 2) return false;
         var first = parts[0].ToLowerInvariant();
         var isTransport = PluggableTransports.Contains(first);
-        var fpIndex = isTransport || first == DnsttPrefix ? 2 : 1;
+        var fpIndex = isTransport ? 2 : 1;
         var addr = parts[fpIndex - 1];
         if (!addr.Contains(':') || addr.StartsWith(":")) return false;
         if (parts.Length == fpIndex)
@@ -1110,7 +1110,6 @@ public sealed partial class TorRunner
     private const int FingerprintHexLength = 40;
     private const long TerminateTimeoutMs = 2_000L;
     private const string TagExit = "ExitNode";
-    private const string DnsttPrefix = "dnstt";
     private const string CachedMarker = "(cached): $";
     private const string FreshMarker = "(fresh): $";
 

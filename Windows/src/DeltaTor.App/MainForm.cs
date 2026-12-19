@@ -1567,7 +1567,6 @@ public sealed class MainForm : Form
         ParallelTorManager.TransportWebtunnel => "WebTunnel",
         ParallelTorManager.TransportSnowflake => "Snowflake",
         ParallelTorManager.TransportMeekLite => "Meek Lite",
-        ParallelTorManager.TransportDnstt => "dnstt",
         ParallelTorManager.TransportDirect => "Direct",
         ParallelTorManager.TransportCustom => "Custom",
         _ => mode
@@ -1583,7 +1582,6 @@ public sealed class MainForm : Form
         ParallelTorManager.TransportWebtunnel => DeltaTorTheme.Amber,
         ParallelTorManager.TransportSnowflake => DeltaTorTheme.AccentSoft,
         ParallelTorManager.TransportMeekLite => DeltaTorTheme.Amber,
-        ParallelTorManager.TransportDnstt => DeltaTorTheme.Green,
         ParallelTorManager.TransportDirect => DeltaTorTheme.Muted,
         ParallelTorManager.TransportCustom => DeltaTorTheme.Red,
         _ => DeltaTorTheme.Accent
