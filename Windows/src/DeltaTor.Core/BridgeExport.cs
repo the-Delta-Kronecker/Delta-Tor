@@ -29,6 +29,8 @@ public static class BridgeExport
         (ParallelTorManager.TransportObfs4, "obfs4.txt"),
         (ParallelTorManager.TransportWebtunnel, "webtunnel.txt"),
         (ParallelTorManager.TransportSnowflake, "snowflake.txt"),
+        (ParallelTorManager.TransportDnstt, "dnstt.txt"),
+        (ParallelTorManager.TransportMeekLite, "meek_lite.txt"),
         (ParallelTorManager.TransportFresh, "fresh.txt"),
         (ParallelTorManager.TransportCombined, "combined.txt")
     };
@@ -43,6 +45,8 @@ public static class BridgeExport
         (ParallelTorManager.TransportObfs4, "obfs4.txt"),
         (ParallelTorManager.TransportWebtunnel, "webtunnel.txt"),
         (ParallelTorManager.TransportSnowflake, "snowflake.txt"),
+        (ParallelTorManager.TransportDnstt, "dnstt.txt"),
+        (ParallelTorManager.TransportMeekLite, "meek_lite.txt"),
         (ParallelTorManager.TransportFresh, "fresh.txt"),
         (ParallelTorManager.TransportCombined, "combined.txt"),
         (ParallelTorManager.TransportMemory, "auto-mixed.txt")

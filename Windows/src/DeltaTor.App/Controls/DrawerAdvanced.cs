@@ -1003,7 +1003,8 @@ public sealed partial class DrawerPanel
 
         var stat1Rel = cy;
         var stat2Rel = cy + (_statLineH + 3f + _labelLineH + 2f + _statMemLineH) + 12f;
-        cy = stat2Rel + (_statLineH + 3f + _labelLineH + 2f + _statMemLineH) + 12f;
+        var stat3Rel = stat2Rel + (_statLineH + 3f + _labelLineH + 2f + _statMemLineH) + 12f;
+        cy = stat3Rel + (_statLineH + 3f + _labelLineH + 2f + _statMemLineH) + 12f;
 
         var failed = bs.Error != null;
         var statusLine = failed
@@ -1029,6 +1030,11 @@ public sealed partial class DrawerPanel
             ("OBFS4", bs.Obfs4, MemOf(bs, ParallelTorManager.TransportObfs4), DeltaTorTheme.Green),
             ("WEBTUNNEL", bs.Webtunnel, MemOf(bs, ParallelTorManager.TransportWebtunnel), DeltaTorTheme.Amber),
             ("SNOWFLAKE", bs.Snowflake, MemOf(bs, ParallelTorManager.TransportSnowflake), DeltaTorTheme.AccentSoft)
+        };
+        var row3 = new (string Label, int Count, int Mem, Color Dot)[]
+        {
+            ("MEEK LITE", bs.MeekLite, MemOf(bs, ParallelTorManager.TransportMeekLite), DeltaTorTheme.Amber),
+            ("DNSTT", bs.Dnstt, MemOf(bs, ParallelTorManager.TransportDnstt), DeltaTorTheme.Green)
         };
 
         flow.Add(cardH + CardGap, (g, sy) =>
@@ -1068,6 +1074,7 @@ public sealed partial class DrawerPanel
 
             DrawStatRow(g, x, cellW, sy + stat1Rel, blockH, row1);
             DrawStatRow(g, x, cellW, sy + stat2Rel, blockH, row2);
+            DrawStatRow(g, x, cellW, sy + stat3Rel, blockH, row3);
 
             using (var path = DrawUtil.RoundedRect(
                 new RectangleF(x, sy + statusRel + (statusSize.Height - 7f) / 2f, 7f, 7f), 3.5f))
@@ -1084,28 +1091,31 @@ public sealed partial class DrawerPanel
         Graphics g, float x, float cellW, float rowY, float blockH,
         (string Label, int Count, int Mem, Color Dot)[] cells)
     {
-        for (var i = 0; i < cells.Length; i++)
+        for (var i = 0; i < 3; i++)
         {
-            var (label, count, mem, dot) = cells[i];
             var cx = x + i * (cellW + 1f);
-            var countText = count.ToString();
-            var countW = DrawUtil.SpacedWidth(countText, _fStat, 0f);
-            var rowX = cx + (cellW - (14f + countW)) / 2f;
-            using (var path = DrawUtil.RoundedRect(
-                new RectangleF(rowX, rowY + (_statLineH - 7f) / 2f, 7f, 7f), 3.5f))
-            using (var b = new SolidBrush(dot))
-                g.FillPath(b, path);
-            using (var b = new SolidBrush(DeltaTorTheme.Text))
-                DrawUtil.DrawSpaced(g, countText, _fStat, b,
-                    rowX + 14f, rowY, countW + 2f, 0f);
-            using (var b = new SolidBrush(DeltaTorTheme.Muted))
-                DrawUtil.DrawSpacedCentered(g, label, _fLabel, b,
-                    new RectangleF(cx, rowY + _statLineH + 3f, cellW, _labelLineH), 1f);
-            using (var b = new SolidBrush(
-                mem > 0 ? DeltaTorTheme.GreenLight : DeltaTorTheme.Muted))
-                DrawUtil.DrawSpacedCentered(g, $"{mem} mem", _fStatMem, b,
-                    new RectangleF(cx, rowY + _statLineH + 3f + _labelLineH + 2f,
-                        cellW, _statMemLineH), 0.5f);
+            if (i < cells.Length)
+            {
+                var (label, count, mem, dot) = cells[i];
+                var countText = count.ToString();
+                var countW = DrawUtil.SpacedWidth(countText, _fStat, 0f);
+                var rowX = cx + (cellW - (14f + countW)) / 2f;
+                using (var path = DrawUtil.RoundedRect(
+                    new RectangleF(rowX, rowY + (_statLineH - 7f) / 2f, 7f, 7f), 3.5f))
+                using (var b = new SolidBrush(dot))
+                    g.FillPath(b, path);
+                using (var b = new SolidBrush(DeltaTorTheme.Text))
+                    DrawUtil.DrawSpaced(g, countText, _fStat, b,
+                        rowX + 14f, rowY, countW + 2f, 0f);
+                using (var b = new SolidBrush(DeltaTorTheme.Muted))
+                    DrawUtil.DrawSpacedCentered(g, label, _fLabel, b,
+                        new RectangleF(cx, rowY + _statLineH + 3f, cellW, _labelLineH), 1f);
+                using (var b = new SolidBrush(
+                    mem > 0 ? DeltaTorTheme.GreenLight : DeltaTorTheme.Muted))
+                    DrawUtil.DrawSpacedCentered(g, $"{mem} mem", _fStatMem, b,
+                        new RectangleF(cx, rowY + _statLineH + 3f + _labelLineH + 2f,
+                            cellW, _statMemLineH), 0.5f);
+            }
             if (i > 0)
             {
                 using var b = new SolidBrush(DeltaTorTheme.Border);

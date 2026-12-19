@@ -1074,16 +1074,32 @@ public sealed partial class TorRunner
     /// is checked here before anything reaches torrc. The shape is either
     /// `addr:port FINGERPRINT ...` (vanilla) or
     /// `obfs4|webtunnel|snowflake|meek addr:port FINGERPRINT ...`.
+    ///
+    /// For pluggable transports the fingerprint is optional: Tor's
+    /// parse_bridge_line treats a `k=v` token in that position as a SOCKS
+    /// argument instead, so a line like `meek_lite 192.0.2.20:80 url=...
+    /// front=...` parses without one.
     /// </summary>
     private static bool IsValidBridgeLine(string line)
     {
         var parts = WhitespaceRegex().Split(line).Where(p => !string.IsNullOrWhiteSpace(p)).ToArray();
         if (parts.Length < 2) return false;
-        var fpIndex = PluggableTransports.Contains(parts[0].ToLowerInvariant()) ? 2 : 1;
-        if (parts.Length <= fpIndex) return false;
+        var first = parts[0].ToLowerInvariant();
+        var isTransport = PluggableTransports.Contains(first);
+        var fpIndex = isTransport || first == DnsttPrefix ? 2 : 1;
         var addr = parts[fpIndex - 1];
         if (!addr.Contains(':') || addr.StartsWith(":")) return false;
-        return IsFingerprint(parts[fpIndex]);
+        if (parts.Length == fpIndex)
+        {
+            // A transport line may stop right after the address: everything
+            // after addr:port (fingerprint included) is optional for Tor.
+            return isTransport;
+        }
+        var token = parts[fpIndex];
+        if (IsFingerprint(token)) return true;
+        if (!isTransport) return false;
+        var eq = token.IndexOf('=');
+        return eq > 0;
     }
 
     /// <summary>A bridge identity digest is always 40 hex characters.</summary>
@@ -1094,6 +1110,7 @@ public sealed partial class TorRunner
     private const int FingerprintHexLength = 40;
     private const long TerminateTimeoutMs = 2_000L;
     private const string TagExit = "ExitNode";
+    private const string DnsttPrefix = "dnstt";
     private const string CachedMarker = "(cached): $";
     private const string FreshMarker = "(fresh): $";
 
