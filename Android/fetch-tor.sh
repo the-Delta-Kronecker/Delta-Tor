@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# fetch-tor.sh - fetch the SO0SIS/tor Android cores (libtor.so) and the
+# fetch-tor.sh - fetch the the-Delta-Kronecker/tor Android cores (libtor.so) and the
 # default torrc from that repository's release 'latest' tag and its main branch.
 # fork's default torrc, and drop them into the app:
 #
@@ -9,9 +9,9 @@
 #   Android/app/src/main/assets/torrc
 #
 #   Core release assets (moving 'latest' tag):
-#     https://github.com/SO0SIS/tor/releases/download/latest/tor-android-<abi>.zip
+#     https://github.com/the-Delta-Kronecker/tor/releases/download/latest/tor-android-<abi>.zip
 #   Default torrc (branch file, fetched on every run):
-#     https://github.com/SO0SIS/tor/raw/refs/heads/main/torrc-android
+#     https://github.com/the-Delta-Kronecker/tor/raw/refs/heads/main/torrc-android
 #
 # Each core zip carries, at its ROOT, a `libtor.so` that is NOT runnable, a `tor`
 # executable, a `torrc` and data/geoip*. The fork's Android build links libtor.so
@@ -47,7 +47,7 @@
 #
 set -euo pipefail
 
-TOR_REPO="SO0SIS/tor"
+TOR_REPO="the-Delta-Kronecker/tor"
 TOR_TAG="latest"
 API_URL="https://api.github.com/repos/${TOR_REPO}/releases/tags/${TOR_TAG}"
 DOWNLOAD_BASE="https://github.com/${TOR_REPO}/releases/download/${TOR_TAG}"
