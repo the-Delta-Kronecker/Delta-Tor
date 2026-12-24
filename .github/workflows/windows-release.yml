@@ -5,8 +5,6 @@ name: Release Windows
 # and ReleaseChecker keeps a single endpoint.
 
 on:
-  push:
-    tags: [ 'v*' ]
   workflow_dispatch:
     inputs:
       tag:
