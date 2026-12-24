@@ -1,5 +1,0 @@
-## Pitfalls
-- Delta-Tor Android: FirstRunWarmup.kt PLAN=[webtunnel, webtunnel, obfs4] + transportMode=TRANSPORT_AUTO is the working first-run check state. Setting PLAN to TRANSPORT_COMBINED crashes the warmup (combined is not in BRIDGE_SOURCES, so AUTO mode fetches no bridges and empty-line runners die immediately). Do NOT rewrite this file's comments when changing other things — user reverted 5b7a087/9f1503e and demanded only minimal, requested changes with zero collateral edits.
-
-## Commands
-Push to the private GitHub mirror (the-Delta-Kronecker/Delta-Tor) from WSL: token lives in /mnt/d/.env with CRLF, so use `awk -F= '/AhmadGolbooee_github_token/{print $2}' /mnt/d/.env.clean` (after `tr -d '\r'`) and push inline: `GIT_TERMINAL_PROMPT=0 git push "https://$(...)/...@github.com/the-Delta-Kronecker/Delta-Tor.git" main`. `source`ing the env file does NOT export the token (shell length showed 0) — use awk instead. The repo is private: GitHub API calls with that token return "Bad credentials", so Actions status cannot be checked from here.
