@@ -19,7 +19,7 @@ public static class ConnectCounter
     private const string TAG = "ConnectCounter";
 
     private const string AssetUrl =
-        "https://codeberg.org/Delta-Kronecker/Statistics/releases/download/DeltaTor/" +
+        "https://github.com/the-Delta-Kronecker/Statistics/releases/download/DeltaTor/" +
         "connected-windows";
 
     public static void CountConnect() => StatBeacon.Hit(TAG, AssetUrl, "DeltaTor-Windows");

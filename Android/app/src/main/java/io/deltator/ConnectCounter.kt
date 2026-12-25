@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 object ConnectCounter {
     private const val TAG = "ConnectCounter"
     private const val ASSET_URL =
-        "https://codeberg.org/Delta-Kronecker/Statistics/releases/download/DeltaTor/" +
+        "https://github.com/the-Delta-Kronecker/Statistics/releases/download/DeltaTor/" +
             "connected-android"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

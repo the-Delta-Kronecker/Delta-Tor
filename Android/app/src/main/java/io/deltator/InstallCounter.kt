@@ -23,7 +23,7 @@ object InstallCounter {
     private const val PREFS = "deltator_install"
     private const val KEY_DONE = "counted_v1"
     private const val ASSET_URL =
-        "https://codeberg.org/Delta-Kronecker/Statistics/releases/download/DeltaTor/" +
+        "https://github.com/the-Delta-Kronecker/Statistics/releases/download/DeltaTor/" +
             "install-Android"
 
     suspend fun countInstall(context: Context) = withContext(Dispatchers.IO) {
