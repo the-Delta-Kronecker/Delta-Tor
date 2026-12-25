@@ -1778,7 +1778,7 @@ private fun ControlDrawer(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             TelegramPill(
@@ -1792,6 +1792,19 @@ private fun ControlDrawer(
                 onClick = { runCatching { uriHandler.openUri(TELEGRAM_BOT_URL) } }
             )
         }
+
+        Text(
+            text = "Version ${BuildConfig.VERSION_NAME}",
+            style = MaterialTheme.typography.labelSmall.copy(
+                letterSpacing = 0.8.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = DeltaTor.Muted.copy(alpha = 0.8f),
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
+        )
     }
 }
 

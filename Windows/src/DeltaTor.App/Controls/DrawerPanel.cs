@@ -23,6 +23,8 @@ public sealed partial class DrawerPanel : Panel
 {
     private const string RepoUrl = "https://codeberg.org/Delta-Kronecker/Delta-Tor";
 
+    private static readonly string VersionText = "Version " + ReleaseChecker.CurrentVersion();
+
     /// <summary>Delta's public Telegram channel: release and bridge announcements.</summary>
     private const string TelegramChannelUrl = "https://t.me/DeltaKroneckerGithub";
 
@@ -491,22 +493,29 @@ public sealed partial class DrawerPanel : Panel
         // the Telegram pair under it.
         const int rowH = 40;
         const int pairH = 46;
+        const int versionH = 16;
         const int gap = 10;
         const int gapAbove = 8;
+        const int gapVersion = 8;
         const int pad = 20;
-        const int bottom = 16;
-        var githubY = Height - bottom - pairH - gapAbove - rowH;
+        const int bottom = 12;
+        var githubY = Height - bottom - versionH - gapVersion - pairH - gapAbove - rowH;
         _github.SetBounds(pad, githubY, w - pad * 2, rowH);
 
         var pairY = githubY + rowH + gapAbove;
         var pairW = (w - pad * 2 - gap) / 2;
         _tgChannel.SetBounds(pad, pairY, pairW, pairH);
         _tgMessage.SetBounds(pad + pairW + gap, pairY, pairW, pairH);
+
+        var versionY = pairY + pairH + gapVersion;
+        using (var b = new SolidBrush(Color.FromArgb(204, DeltaTorTheme.Muted)))
+            DrawUtil.DrawSpacedCentered(g, VersionText, _fLabelReg, b,
+                new RectangleF(pad, versionY, w - pad * 2, versionH), 0.8f);
     }
 
-    /// <summary>Height the two-row footer occupies, measured from the bottom:
-    /// 4 gap + GITHUB 40 + 8 + Telegram 46 + 16 bottom.</summary>
-    private const int FooterH = 4 + 40 + 8 + 46 + 16;
+    /// <summary>Height the footer occupies, measured from the bottom:
+    /// 4 gap + GITHUB 40 + 8 + Telegram 46 + 8 + Version 16 + 12 bottom.</summary>
+    private const int FooterH = 4 + 40 + 8 + 46 + 8 + 16 + 12;
 
     /// <summary>Build the node list from live state; called only when dirty,
     /// never on a scroll frame.</summary>

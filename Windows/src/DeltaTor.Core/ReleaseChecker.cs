@@ -109,7 +109,7 @@ public static class ReleaseChecker
     /// release workflow stamps it from the tag, the csproj fallback is 2.0.0),
     /// trimmed to three parts the way versionName / compareVersions see it.
     /// </summary>
-    private static string CurrentVersion()
+    public static string CurrentVersion()
     {
         var v = Assembly.GetEntryAssembly()?.GetName().Version
             ?? typeof(ReleaseChecker).Assembly.GetName().Version;
