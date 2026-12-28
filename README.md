@@ -1,13 +1,13 @@
 # DeltaTor
 
 <p align="center">
-  <a href="https://codeberg.org/Delta-Kronecker/Delta-Tor/releases/download/v2.3.9/deltator-android-v2.3.9.apk">
+  <a href="https://github.com/the-Delta-Kronecker/Delta-Tor/releases/download/v2.4.1/deltator-v2.4.1-universal.apk">
     <img src="https://github.com/user-attachments/assets/7b09e047-93d6-42c4-a0e8-78a328199b2c" width="460" />
   </a>
 </p>
 
 <p align="center">
-  <a href="https://codeberg.org/Delta-Kronecker/Delta-Tor/releases/download/v2.3.9/deltator-windows-x64-v2.3.9.zip">
+  <a href="https://github.com/the-Delta-Kronecker/Delta-Tor/releases/download/v2.4.1/deltator-v2.4.1-windows-x64.zip">
     <img src="https://github.com/user-attachments/assets/320e3823-3525-40f0-9bea-6075790738bc" width="460" />  
   </a>
 </p>
