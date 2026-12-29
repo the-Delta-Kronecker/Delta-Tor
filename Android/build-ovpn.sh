@@ -48,9 +48,9 @@ build_abi() {
     CGO_ENABLED=1 GOOS=android GOARCH="$goarch" \
       CC="$BIN/$cc" \
       CGO_CFLAGS="-O2 -fPIC" \
-      CGO_LDFLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" \
+      CGO_LDFLAGS="-Wl,-soname,libovpn.so -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" \
       "$GO" build -trimpath -buildmode=c-shared \
-        -ldflags "-s -w -extldflags=-Wl,-z,max-page-size=16384" \
+        -ldflags "-s -w -extldflags=-Wl,-soname,libovpn.so" \
         -o "$out/libovpn.so" ./libovpn
   )
   rm -f "$out/libovpn.h"
