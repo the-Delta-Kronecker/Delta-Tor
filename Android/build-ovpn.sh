@@ -47,7 +47,7 @@ build_abi() {
     cd "$CORE_DIR"
     CGO_ENABLED=1 GOOS=android GOARCH="$goarch" \
       CC="$BIN/$cc" \
-      CGO_CFLAGS="-O2 -fPIC -D__ANDROID_API__=$API" \
+      CGO_CFLAGS="-O2 -fPIC" \
       CGO_LDFLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" \
       "$GO" build -trimpath -buildmode=c-shared \
         -ldflags "-s -w -extldflags=-Wl,-z,max-page-size=16384" \
