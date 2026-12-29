@@ -44,7 +44,7 @@ type cbLogger struct {
 }
 
 func (l *cbLogger) emit(level int, format string, args ...any) {
-	if l.cb == 0 {
+	if l.cb == nil {
 		return
 	}
 	msg := C.CString(fmt.Sprintf(format, args...))
@@ -169,7 +169,7 @@ func ovpn_start(configText *C.char, socksPort C.int, dnsPort C.int, user C.uintp
 				}
 				return
 			}
-			if n > 0 && packetCb != 0 {
+			if n > 0 && packetCb != nil {
 				C.ovpn_call_packet(packetCb, user, (*C.uint8_t)(unsafe.Pointer(&buf[0])), C.int(n))
 			}
 		}
@@ -181,7 +181,7 @@ func ovpn_start(configText *C.char, socksPort C.int, dnsPort C.int, user C.uintp
 }
 
 func (s *session) emitState(state int, msg string) {
-	if s.stateCb == 0 {
+	if s.stateCb == nil {
 		return
 	}
 	cmsg := C.CString(msg)
@@ -307,7 +307,7 @@ func (s *session) resolveDNS(query []byte, original []byte) {
 	if resp == nil || s.closed.Load() {
 		return
 	}
-	if s.packetCb != 0 {
+	if s.packetCb != nil {
 		C.ovpn_call_packet(s.packetCb, s.user, (*C.uint8_t)(unsafe.Pointer(&resp[0])), C.int(len(resp)))
 	}
 }
