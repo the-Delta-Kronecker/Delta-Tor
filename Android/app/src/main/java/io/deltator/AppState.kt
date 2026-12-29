@@ -139,7 +139,7 @@ object AppState {
     )
 
     /**
-     * Lifecycle of the proxy chain: Tor → (SOCKS) → SSTP → VPN Gate.
+     * Lifecycle of the proxy chain: Tor → (SOCKS) → OpenVPN → ProtonVPN.
      *
      * Kept out of [VpnState] on purpose. The chain is a second VPN interface
      * that replaces the Tor one while the Tor cores underneath keep running, so

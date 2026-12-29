@@ -27,7 +27,7 @@ public static class ChainNetwork
     private const string Tag = "ChainNet";
 
     /// <summary>Wintun adapter alias the chain session creates.</summary>
-    public const string AdapterName = "DeltaTor SSTP";
+    public const string AdapterName = "DeltaTor OVPN";
 
     private static readonly object Gate = new();
     private static readonly List<(string Prefix, string Adapter, string Gateway, string Metric)> HostRoutes = new();

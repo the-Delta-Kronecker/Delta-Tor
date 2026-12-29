@@ -17,12 +17,12 @@ import java.net.InetAddress
  *
  *  - TUN mode: hev-socks5-tunnel hands every DNS datagram to [TorSocksBridge],
  *    which calls [query] with the winning runner's port.
- *  - Chain mode: the SSTP core's [kittoku.osc.terminal.IPTerminal] intercepts
- *    UDP/53 read off its TUN and answers it through [query] as well.
+ *  - Chain mode: the OpenVPN core intercepts UDP/53 read off the chain TUN and
+ *    answers it by querying this same Tor DNSPort.
  *
  * Either way a name is resolved by Tor itself (the query travels a Tor circuit
  * to the exit and is answered there), never by a public resolver reached over
- * Tor and never by the VPN Gate resolver at the far end of a chain.
+ * Tor and never by the ProtonVPN resolver at the far end of a chain.
  *
  * [query] sends one DNS payload to `127.0.0.1:<dnsPort>` and returns the answer
  * bytes, or null when Tor did not answer in time. A null is a *failed closed*

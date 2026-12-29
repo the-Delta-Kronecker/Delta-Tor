@@ -217,7 +217,7 @@ internal static class Program
         Task.Run(BridgeStore.AutoUpdateIfStale);
         Task.Run(ReleaseChecker.Check);
         Task.Run(InstallCounter.CountInstall);
-        // Proxy chain: restore the persisted VPN Gate pool, then refresh it if
+        // Proxy chain: restore the persisted ProtonVPN pool, then refresh it if
         // the day has turned and keep the daily rhythm while the app is open
         // (Android's ProxyChainWorker + scheduleProxyChainDailyUpdate).
         ProxyChainManager.Init();
@@ -248,7 +248,7 @@ internal static class Program
         // The chain's data plane: a dedicated Wintun adapter driven over the
         // raw Wintun API (the counterpart of Android's VpnService.Builder).
         // Null here would make every chain connect report "adapter unavailable".
-        SstpTun.Factory = () => new WintunTun();
+        ChainTun.Factory = () => new WintunTun();
 
         // The language picker runs before the first-run notice and after the
         // engine is wired up: a fresh install stores no language, and neither

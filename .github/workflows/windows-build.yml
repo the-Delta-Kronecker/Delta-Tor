@@ -27,6 +27,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
+      - name: Set up Go (for the OpenVPN helper)
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.x'
+
+      - name: Build the Go OpenVPN helper (ovpn-helper.exe)
+        shell: pwsh
+        run: ./Windows/build-ovpn.ps1
+
       - name: Publish (self-contained, so no .NET install is needed)
         run: >
           dotnet publish Windows/src/DeltaTor.App/DeltaTor.App.csproj
@@ -55,6 +64,7 @@ jobs:
             "$out/System.Private.CoreLib.dll",
             "$out/System.Windows.Forms.dll",
             "$out/Se7enTun.dll",
+            "$out/ovpn-helper.exe",
             "$out/Resources/tun2socks/tun2socks.exe",
             "$out/Resources/tun2socks/wintun.dll",
             "$out/flags/de.png",

@@ -102,6 +102,13 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
+    <!-- Go OpenVPN helper for the proxy chain (built by Windows/build-ovpn.ps1). -->
+    <Content Include="..\..\libs\ovpn\ovpn-helper.exe"
+             Condition="Exists('..\..\libs\ovpn\ovpn-helper.exe')">
+      <Link>ovpn-helper.exe</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
   </ItemGroup>
 
 </Project>

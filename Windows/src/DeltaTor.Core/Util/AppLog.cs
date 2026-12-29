@@ -172,7 +172,7 @@ public static class AppLog
         Trace.WriteLine($"{level}/{tag}: {msg}");
 
         // Automatically log any TUN-related diagnostic tags straight to tunlog.txt.
-        // The proxy chain counts: its server list, its routes and every SSTP/PPP
+        // The proxy chain counts: its server list, its routes and every OpenVPN
         // step are the only record of why a chain attempt failed.
         if (tag is "TunEngine" or "RouteManager" or "HevTunnelApi" or "TorVpnService" or "ExitNode"
             or "Chain" or "ChainNet" or "ChainList" or "TorDns")

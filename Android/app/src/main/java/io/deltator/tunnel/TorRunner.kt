@@ -659,7 +659,7 @@ class TorRunner(
             // Tor's own resolver. The device's DNS is answered from here in every
             // mode -- the TUN datapath forwards the payloads, chain mode intercepts
             // them -- so a lookup is resolved anonymously by Tor, never by a public
-            // resolver reached over Tor and never by a VPN Gate resolver.
+            // resolver reached over Tor and never by a ProtonVPN resolver.
             // AutomapHostsOnResolve gives .onion names a synthetic address, and the
             // virtual range is moved off 127.0.0.0/8 so those answers stay reachable
             // (matching the Windows torrc exactly).

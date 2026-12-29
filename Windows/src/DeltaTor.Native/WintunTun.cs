@@ -1,29 +1,22 @@
 using System.Net;
 using System.Runtime.InteropServices;
 using DeltaTor.Core;
-using DeltaTor.Core.Sstp;
 using DeltaTor.Core.Util;
 
 namespace DeltaTor.Native;
 
 /// <summary>
 /// The chain's data plane: a dedicated Wintun adapter driven straight over
-/// Wintun's C API, the Windows counterpart of the <c>VpnService.Builder</c> +
-/// <c>ParcelFileDescriptor</c> pair the Android build hands to the ported SSTP
-/// core.
-///
-/// It is deliberately not the app's normal tun2socks adapter: the chain needs a
-/// raw IP packet pipe (the kernels negotiate PPP itself), so this class only
-/// creates an adapter with the address IPCP hands out, points the default route
-/// and the IPv6 blackholes at it, and exposes read/write. Route bookkeeping is
-/// shared with <see cref="ChainNetwork"/>, the exact same commands the loop
-/// prevention code uses.
+/// Wintun's C API, the Windows counterpart of the VpnService TUN the Android
+/// OpenVPN core writes to. The OpenVPN core hands raw IP packets to this
+/// adapter through the helper process; route bookkeeping is shared with
+/// <see cref="ChainNetwork"/>.
 /// </summary>
-public sealed class WintunTun : ISstpTun
+public sealed class WintunTun : IChainTun
 {
     private const string Tag = "WintunTun";
 
-    /// <summary>Session ring size: 4 MiB, inside Wintun's 128 KiB…64 MiB range.</summary>
+    /// <summary>Session ring size: 4 MiB, inside Wintun's 128 KiB - 64 MiB range.</summary>
     private const uint RingCapacity = 0x0040_0000;
 
     /// <summary>Fixed adapter GUID so the machine sees the same NLA entry every run.</summary>
@@ -41,53 +34,33 @@ public sealed class WintunTun : ISstpTun
     private IntPtr _readEvent;
     private string? _address;
     private bool _routeAll;
-    private int _mtu = 1400;
+    private int _mtu = 1500;
     private volatile bool _closed;
 
-    // --- ISstpTun: the Builder half ------------------------------------------
-
-    public void AddAddress(byte[] address, int prefixLength)
+    public void Configure(string address, int prefixLength, int mtu, IReadOnlyList<string> dns, bool routeAll)
     {
-        // IPCP hands out a single /32; the prefix argument is kept for parity
-        // with the Android builder and ignored beyond that.
-        _address = new IPAddress(address).ToString();
-    }
-
-    public void AddDnsServer(byte[] address)
-    {
-        var text = new IPAddress(address).ToString();
         lock (_gate)
         {
-            if (!_dns.Contains(text)) _dns.Add(text);
+            _address = address;
+            _mtu = mtu > 0 ? mtu : 1500;
+            _routeAll = routeAll;
+            _dns.Clear();
+            foreach (var d in dns)
+            {
+                if (!string.IsNullOrWhiteSpace(d) && !_dns.Contains(d)) _dns.Add(d);
+            }
         }
     }
 
-    public void AddRoute(byte[] network, int prefixLength)
-    {
-        // The only route the chain asks for is the default one.
-        if (prefixLength == 0 && network.All(b => b == 0)) _routeAll = true;
-    }
-
-    public void SetMtu(int mtu)
-    {
-        if (mtu > 0) _mtu = mtu;
-    }
-
-    public void SetBlocking(bool blocking)
-    {
-        // Wintun is poll-based; Read() blocks on the session's wait event
-        // regardless, so there is nothing to switch here.
-    }
-
-    public ISstpTunSession? Establish()
+    public bool Establish()
     {
         lock (_gate)
         {
-            if (_closed || _session != IntPtr.Zero) return null;
+            if (_closed || _session != IntPtr.Zero) return false;
             if (_address is null)
             {
-                AppLog.W(Tag, "establish without an IPCP address");
-                return null;
+                AppLog.W(Tag, "establish without an address");
+                return false;
             }
 
             var name = ChainNetwork.AdapterName;
@@ -103,7 +76,7 @@ public sealed class WintunTun : ISstpTun
             if (adapter == IntPtr.Zero)
             {
                 AppLog.W(Tag, $"adapter {name} is not available ({Marshal.GetLastWin32Error()})");
-                return null;
+                return false;
             }
 
             _adapter = adapter;
@@ -113,7 +86,7 @@ public sealed class WintunTun : ISstpTun
                 AppLog.W(Tag, $"start session failed ({Marshal.GetLastWin32Error()})");
                 WintunCloseAdapter(adapter);
                 _adapter = IntPtr.Zero;
-                return null;
+                return false;
             }
 
             _session = session;
@@ -132,13 +105,11 @@ public sealed class WintunTun : ISstpTun
 
             AppLog.I(Tag,
                 $"chain adapter up: {name} {_address}/32 mtu={_mtu} dns={string.Join(',', _dns)}");
-            return new WintunTunSession(this);
+            return true;
         }
     }
 
-    // --- Data plane ----------------------------------------------------------
-
-    private int ReadPacket(byte[] buffer, int offset, int count)
+    public int Read(byte[] buffer, int offset, int count)
     {
         while (!_closed)
         {
@@ -177,7 +148,7 @@ public sealed class WintunTun : ISstpTun
         return 0;
     }
 
-    private void WritePacket(byte[] buffer, int offset, int count)
+    public void Write(byte[] buffer, int offset, int count)
     {
         if (count <= 0) return;
         var deadline = Environment.TickCount64 + 5_000;
@@ -219,7 +190,7 @@ public sealed class WintunTun : ISstpTun
         }
     }
 
-    private void CloseSession()
+    public void Close()
     {
         lock (_gate)
         {
@@ -254,21 +225,7 @@ public sealed class WintunTun : ISstpTun
         }
     }
 
-    /// <summary>One established session: the read/write pipe <c>IpTerminal</c> drives.</summary>
-    private sealed class WintunTunSession : ISstpTunSession
-    {
-        private readonly WintunTun _owner;
-
-        public WintunTunSession(WintunTun owner) => _owner = owner;
-
-        public int Read(byte[] buffer, int offset, int count) =>
-            _owner.ReadPacket(buffer, offset, count);
-
-        public void Write(byte[] buffer, int offset, int count) =>
-            _owner.WritePacket(buffer, offset, count);
-
-        public void Close() => _owner.CloseSession();
-    }
+    public void Dispose() => Close();
 
     // --- Wintun P/Invoke ------------------------------------------------------
 

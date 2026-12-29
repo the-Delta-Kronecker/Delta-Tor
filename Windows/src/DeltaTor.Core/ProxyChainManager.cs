@@ -1,30 +1,33 @@
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using DeltaTor.Core.Sstp;
 using DeltaTor.Core.Util;
 
 namespace DeltaTor.Core;
 
 /// <summary>
-/// The VPN Gate server pool behind the Proxy Chain: fetches the host list once
-/// a day (direct first, from behind Tor if the direct route is censored away),
-/// probes each server with a *real* SSTP session, ranks the pool by measured
-/// delay, and measures the live chain with a URL request once it exists.
+/// The ProtonVPN server pool behind the Proxy Chain: fetches the OVPN config
+/// archive once a day (direct first, from behind Tor if the direct route is
+/// censored away), probes each config with a *real* OpenVPN handshake through
+/// Tor, ranks the pool by measured delay, and measures the live chain with a
+/// URL request once it exists.
 ///
-/// Every probe is the full negotiation the tunnel itself uses — TCP to Tor's
-/// SOCKS bridge, TLS, the SSTP HTTP request, LCP, auth, IPCP — because a TCP
-/// connect alone says nothing about a server that answers the port but refuses
-/// the hub. The probe session never attaches a TUN (<see cref="SstpMode.Probe"/>).
+/// The archive embeds the account's OpenVPN credentials, so it is cached only
+/// in the private app data folder and never written to logs.
 /// </summary>
 public static class ProxyChainManager
 {
     private const string Tag = "ChainList";
 
-    /// <summary>The daily-updated VPN Gate host list. Format: one `host[:port]` per line.</summary>
-    private const string HostListUrl =
-        "https://github.com/the-Delta-Kronecker/SSTP-VpnGate/raw/refs/heads/main/sstp_hosts.txt";
+    /// <summary>The daily-updated ProtonVPN OpenVPN TCP configuration archive.</summary>
+    private const string ConfigUrl =
+        "https://github.com/the-Delta-Kronecker/ProtonVPN-Configs/raw/refs/heads/main/zips/ProtonVPN_OVPN_TCP.zip";
+
+    private const int ListVersion = 2;
+    private const int MaxArchiveBytes = 32 * 1024 * 1024;
 
     /// <summary>What an untested/failed measurement is stored as.</summary>
     private const long NoDelay = -1L;
@@ -40,18 +43,44 @@ public static class ProxyChainManager
 
     private const int UrlTimeoutMs = 10_000;
 
-    /// <summary>A section header found in the host list: one country, any count.</summary>
+    private static readonly Dictionary<string, string> CountryNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["CA"] = "Canada",
+        ["CH"] = "Switzerland",
+        ["JP"] = "Japan",
+        ["MX"] = "Mexico",
+        ["NL"] = "Netherlands",
+        ["NO"] = "Norway",
+        ["PL"] = "Poland",
+        ["RO"] = "Romania",
+        ["SG"] = "Singapore",
+        ["US"] = "United States",
+    };
+
+    /// <summary>A section header for the config sheet: one country, any count.</summary>
     public sealed record Country(string Code, string Name);
 
     public sealed record Server(
+        string Id,
         string Host,
         int Port,
         long DelayMs = NoDelay,
         string CountryCode = "",
         string CountryName = "")
     {
-        public string Key => $"{Host}:{Port}";
+        public string Key => Id;
         public bool Tested => DelayMs >= 0;
+
+        /// <summary><c>nl-free-2.protonvpn.tcp.ovpn</c> -> <c>NL-FREE#2</c>.</summary>
+        public string DisplayName
+        {
+            get
+            {
+                var dot = Id.IndexOf('.');
+                var baseName = (dot > 0 ? Id[..dot] : Id).ToUpperInvariant();
+                return Regex.Replace(baseName, "-(\\d+)$", "#$1");
+            }
+        }
     }
 
     private static readonly object Gate = new();
@@ -65,6 +94,7 @@ public static class ProxyChainManager
     private static volatile bool _testing;
 
     private static string ListFile => Path.Combine(AppPaths.Root, "proxy_chain.json");
+    private static string ArchiveFile => Path.Combine(AppPaths.Root, "proton_ovpn_tcp.zip");
 
     /// <summary>Snapshots for the config sheet, grouped by country and already ranked.</summary>
     public static IReadOnlyList<Server> Servers
@@ -86,6 +116,11 @@ public static class ProxyChainManager
 
     public static bool Fetching => Volatile.Read(ref _fetching) != 0;
 
+    public static Server? FindById(string id)
+    {
+        lock (Gate) return _servers.FirstOrDefault(s => s.Id == id);
+    }
+
     public static void Init()
     {
         if (_initialized) return;
@@ -100,10 +135,8 @@ public static class ProxyChainManager
     }
 
     /// <summary>
-    /// One update of the VPN Gate pool per day, the Windows stand-in for the
-    /// Android daily worker: the app has no background scheduler once it is
-    /// closed, so this keeps the rhythm while it is open and the freshness
-    /// check in <see cref="UpdateIfNeededAsync"/> covers every launch.
+    /// One update of the ProtonVPN config pool per day, the Windows stand-in
+    /// for the Android daily worker.
     /// </summary>
     public static async Task DailyLoopAsync(CancellationToken token = default)
     {
@@ -128,10 +161,8 @@ public static class ProxyChainManager
     // -------------------------------------------------------------- freshness
 
     /// <summary>
-    /// Drop every stored probe delay. Runs at app start (a ping from a
-    /// previous run is not a ping from this one) and whenever the user
-    /// disconnects, so the sheet in front of them only ever carries numbers
-    /// from this session.
+    /// Drop every stored probe delay. Runs at app start and whenever the user
+    /// disconnects, so the sheet only carries numbers from this session.
     /// </summary>
     public static void ClearProbes()
     {
@@ -156,6 +187,7 @@ public static class ProxyChainManager
 
     private sealed class FileRoot
     {
+        public int v { get; set; }
         public long updated { get; set; }
         public List<FileCountry> countries { get; set; } = new();
         public List<FileServer> servers { get; set; } = new();
@@ -169,6 +201,7 @@ public static class ProxyChainManager
 
     private sealed class FileServer
     {
+        public string id { get; set; } = "";
         public string h { get; set; } = "";
         public int p { get; set; }
         public long? ms { get; set; }
@@ -184,6 +217,11 @@ public static class ProxyChainManager
             if (!File.Exists(path)) return;
             var root = JsonSerializer.Deserialize<FileRoot>(File.ReadAllText(path));
             if (root is null) return;
+            if (root.v != ListVersion)
+            {
+                AppLog.I(Tag, "cached chain list is from an older format; refetching");
+                return;
+            }
 
             lock (Gate)
             {
@@ -191,11 +229,9 @@ public static class ProxyChainManager
                 _countries = root.countries
                     .Select(c => new Country(c.c, c.n))
                     .ToList();
-                _servers = root.servers
-                    .Select(s => new Server(s.h, s.p, s.ms ?? NoDelay, s.cc, s.cn))
-                    .OrderBy(CountryIndex)
-                    .ThenBy(DelayOrder)
-                    .ToList();
+                _servers = Sorted(root.servers
+                    .Where(s => !string.IsNullOrEmpty(s.id))
+                    .Select(s => new Server(s.id, s.h, s.p, s.ms ?? NoDelay, s.cc, s.cn)));
             }
 
             Publish();
@@ -215,6 +251,7 @@ public static class ProxyChainManager
             {
                 root = new FileRoot
                 {
+                    v = ListVersion,
                     updated = _updatedAtMillis,
                     countries = _countries
                         .Select(c => new FileCountry { c = c.Code, n = c.Name })
@@ -222,6 +259,7 @@ public static class ProxyChainManager
                     servers = _servers
                         .Select(s => new FileServer
                         {
+                            id = s.Id,
                             h = s.Host,
                             p = s.Port,
                             ms = s.DelayMs,
@@ -243,11 +281,20 @@ public static class ProxyChainManager
         }
     }
 
-    /// <summary>
-    /// Repaint the sheet: the list itself is read straight from the properties
-    /// above, so raising the shared change event is what makes a fresh
-    /// measurement visible.
-    /// </summary>
+    private static void SaveArchive(byte[] bytes)
+    {
+        try
+        {
+            var tmp = ArchiveFile + ".tmp";
+            File.WriteAllBytes(tmp, bytes);
+            File.Move(tmp, ArchiveFile, overwrite: true);
+        }
+        catch (Exception e)
+        {
+            AppLog.W(Tag, $"config archive save failed: {e.Message}");
+        }
+    }
+
     private static void Publish() => AppState.UpdateChain(state => state);
 
     private static int CountryIndex(Server server)
@@ -264,12 +311,6 @@ public static class ProxyChainManager
     private static long DelayOrder(Server server) =>
         server.DelayMs < 0 ? long.MaxValue : server.DelayMs;
 
-    /// <summary>
-    /// Sorted list view: countries first, in the order the host file declared
-    /// them, then measured delay inside each country, then whatever the file
-    /// itself put last. Unknown countries (an older list without headers) sink
-    /// below every declared one, so a fetch with sections always wins.
-    /// </summary>
     private static List<Server> Sorted(IEnumerable<Server> servers)
     {
         var list = servers.ToList();
@@ -291,7 +332,8 @@ public static class ProxyChainManager
         lock (Gate)
         {
             freshEnough = _servers.Count > 0 &&
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - _updatedAtMillis < RefreshMillis;
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - _updatedAtMillis < RefreshMillis &&
+                File.Exists(ArchiveFile);
         }
 
         if (freshEnough) return;
@@ -299,43 +341,31 @@ public static class ProxyChainManager
         await UpdateNowAsync().ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// Fetch, parse, dedupe, keep previous measurements where the key
-    /// survives.
-    ///
-    /// Returns false when both routes failed or the list came back empty — and
-    /// when a fetch is already running — so the sheet knows to offer a retry
-    /// instead of assuming the empty list is final.
-    /// </summary>
     public static async Task<bool> UpdateNowAsync()
     {
         if (Interlocked.CompareExchange(ref _fetching, 1, 0) != 0) return false;
         try
         {
-            var text = await FetchAsync(viaTor: false).ConfigureAwait(false);
-            if (text is null)
+            var bytes = await FetchAsync(viaTor: false).ConfigureAwait(false);
+            if (bytes is null)
             {
                 AppLog.I(Tag, "direct fetch failed, retrying behind Tor");
-                text = await FetchAsync(viaTor: true).ConfigureAwait(false);
+                bytes = await FetchAsync(viaTor: true).ConfigureAwait(false);
             }
 
-            if (text is null)
+            if (bytes is null)
             {
-                AppLog.W(Tag, "host list fetch failed on both routes");
+                AppLog.W(Tag, "config archive fetch failed on both routes");
                 return false;
             }
 
-            var parsed = Parse(text);
+            var parsed = ParseArchive(bytes);
             if (parsed.Count == 0)
             {
-                AppLog.W(Tag, "host list came back empty");
+                AppLog.W(Tag, "config archive came back empty");
                 return false;
             }
 
-            // Country sections: however many, in whatever order this fetch
-            // brought them. The sheet mirrors this order exactly, so a new
-            // country tomorrow (or a missing one) is picked up with no code
-            // change.
             var orderedCountries = new List<Country>();
             var seenCountries = new HashSet<string>(StringComparer.Ordinal);
             foreach (var server in parsed)
@@ -351,8 +381,6 @@ public static class ProxyChainManager
             lock (Gate)
             {
                 var previous = _servers.ToDictionary(s => s.Key, s => s, StringComparer.Ordinal);
-                // Fresh country facts always win; only the delay measurement
-                // survives from the previous list.
                 merged = Sorted(parsed.Select(fresh =>
                 {
                     if (previous.TryGetValue(fresh.Key, out var prior))
@@ -368,10 +396,11 @@ public static class ProxyChainManager
                 _servers = merged;
             }
 
+            SaveArchive(bytes);
             Save();
             Publish();
             AppLog.I(Tag,
-                $"host list updated: {merged.Count} servers, {orderedCountries.Count} countries");
+                $"config archive updated: {merged.Count} servers, {orderedCountries.Count} countries");
             return true;
         }
         finally
@@ -380,7 +409,7 @@ public static class ProxyChainManager
         }
     }
 
-    private static async Task<string?> FetchAsync(bool viaTor)
+    private static async Task<byte[]?> FetchAsync(bool viaTor)
     {
         try
         {
@@ -394,8 +423,14 @@ public static class ProxyChainManager
                 handler.Proxy = new WebProxy($"socks5://127.0.0.1:{Config.ProxyPort}");
             }
 
-            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
-            return await client.GetStringAsync(HostListUrl).ConfigureAwait(false);
+            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
+            var bytes = await client.GetByteArrayAsync(ConfigUrl).ConfigureAwait(false);
+            if (bytes.Length > MaxArchiveBytes)
+            {
+                AppLog.W(Tag, $"config archive too large: {bytes.Length} bytes");
+                return null;
+            }
+            return bytes.Length > 0 ? bytes : null;
         }
         catch (Exception e)
         {
@@ -404,74 +439,91 @@ public static class ProxyChainManager
         }
     }
 
-    /// <summary>
-    /// Parses the host list. Lines under a <c>=== Country (CC) ===</c> section
-    /// header inherit that country; every header is discovered at fetch time,
-    /// so the country set can freely change day to day. Hosts before any header
-    /// get no country and render in an "unknown" group.
-    /// </summary>
-    internal static List<Server> Parse(string text)
+    private static List<Server> ParseArchive(byte[] bytes)
     {
-        var defaultPort = Config.SstpPort;
-        var section = new Regex(@"^===\s*(.+?)\s*\(([A-Za-z]{2})\)");
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var output = new List<Server>();
-        var currentName = "";
-        var currentCode = "";
-
-        foreach (var raw in text.Split('\n'))
+        var countryPattern = new Regex(@"^([A-Za-z]{2})-");
+        using var stream = new MemoryStream(bytes);
+        using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
+        foreach (var entry in zip.Entries)
         {
-            var line = raw.Trim().TrimEnd('\r');
-            if (line.Length == 0 || line.StartsWith('#')) continue;
+            var slash = entry.FullName.LastIndexOf('/');
+            var name = slash >= 0 ? entry.FullName[(slash + 1)..] : entry.FullName;
+            if (!name.EndsWith(".ovpn", StringComparison.OrdinalIgnoreCase)) continue;
 
-            var header = section.Match(line);
-            if (header.Success)
+            string text;
+            using (var reader = new StreamReader(entry.Open(), Encoding.UTF8))
             {
-                currentName = header.Groups[1].Value.Trim();
-                currentCode = header.Groups[2].Value.ToUpperInvariant();
-                continue;
+                text = reader.ReadToEnd();
             }
 
-            var colon = line.LastIndexOf(':');
-            var suffix = colon > 0 ? line[(colon + 1)..] : "";
-            string host;
-            int port;
-            if (colon > 0 && suffix.Length > 0 && suffix.All(char.IsDigit))
-            {
-                host = line[..colon];
-                port = int.TryParse(suffix, out var p) ? p : defaultPort;
-            }
-            else
-            {
-                host = line;
-                port = defaultPort;
-            }
+            var remotes = ParseRemotes(text);
+            if (remotes.Count == 0) continue;
+            var chosen = remotes.FirstOrDefault(r => r.Port == 443);
+            if (chosen.Host is null) chosen = remotes[0];
 
-            if (host.Trim().Length == 0) continue;
+            var match = countryPattern.Match(name);
+            var cc = match.Success ? match.Groups[1].Value.ToUpperInvariant() : "";
+            var cn = CountryNames.TryGetValue(cc, out var mapped) ? mapped : cc;
 
-            var normalized = host.ToLowerInvariant();
-            if (seen.Add($"{normalized}:{port}"))
+            if (seen.Add(name))
             {
-                output.Add(new Server(normalized, port, NoDelay, currentCode, currentName));
+                output.Add(new Server(name, chosen.Host, chosen.Port, NoDelay, cc, cn));
             }
         }
-
         return output;
+    }
+
+    private static List<(string Host, int Port)> ParseRemotes(string text)
+    {
+        var output = new List<(string Host, int Port)>();
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (!line.StartsWith("remote ", StringComparison.Ordinal)) continue;
+            var fields = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length < 2) continue;
+            var host = fields[1].ToLowerInvariant();
+            var port = fields.Length > 2 && int.TryParse(fields[2], out var p) ? p : 443;
+            if (host.Length > 0 && port is >= 1 and <= 65535) output.Add((host, port));
+        }
+        return output;
+    }
+
+    /// <summary>The raw .ovpn content for a cached server, or null if unavailable.</summary>
+    public static string? ConfigText(string id)
+    {
+        try
+        {
+            if (!File.Exists(ArchiveFile)) return null;
+            using var stream = File.OpenRead(ArchiveFile);
+            using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
+            foreach (var entry in zip.Entries)
+            {
+                var slash = entry.FullName.LastIndexOf('/');
+                var name = slash >= 0 ? entry.FullName[(slash + 1)..] : entry.FullName;
+                if (name != id) continue;
+                using var reader = new StreamReader(entry.Open(), Encoding.UTF8);
+                return reader.ReadToEnd();
+            }
+            return null;
+        }
+        catch (Exception e)
+        {
+            AppLog.W(Tag, $"config read failed for {id}: {e.Message}");
+            return null;
+        }
     }
 
     // ---------------------------------------------------------------- ranking
 
-    /// <summary>
-    /// The <paramref name="limit"/> best servers apart from
-    /// <paramref name="exclude"/>: ranked by the last real probe, untested ones
-    /// last. This is what the engine falls back to when a server dies.
-    /// </summary>
-    public static IReadOnlyList<Server> BestServers(string? exclude, int limit)
+    public static IReadOnlyList<Server> BestServers(string? excludeId, int limit)
     {
         lock (Gate)
         {
             return _servers
-                .Where(s => s.Key != exclude)
+                .Where(s => s.Id != excludeId)
                 .OrderBy(DelayOrder)
                 .Take(limit)
                 .ToArray();
@@ -480,14 +532,6 @@ public static class ProxyChainManager
 
     // ------------------------------------------------------------ probing
 
-    /// <summary>
-    /// Probe every server with a real SSTP session, <see cref="BatchSize"/> at
-    /// a time.
-    ///
-    /// Progress is published through <see cref="AppState.UpdateChain"/> so the
-    /// sheet can watch it without polling. When all servers have been probed
-    /// the pool is re-ranked and persisted.
-    /// </summary>
     public static async Task<bool> TestAllAsync()
     {
         if (_testing) return false;
@@ -529,8 +573,6 @@ public static class ProxyChainManager
 
             await Task.WhenAll(tasks).ConfigureAwait(false);
 
-            // Persist the final full ranking; the live view was already kept
-            // up to date one measurement at a time.
             lock (Gate)
             {
                 _servers = Sorted(_servers.Select(s =>
@@ -549,7 +591,6 @@ public static class ProxyChainManager
         }
     }
 
-    /// <summary>Writes one measurement and re-publishes, so the sheet re-sorts live.</summary>
     private static void ApplyDelay(string key, long delayMs)
     {
         lock (ListGate)
@@ -564,102 +605,20 @@ public static class ProxyChainManager
     }
 
     /// <summary>
-    /// One full SSTP negotiation against a single server. Returns the measured
-    /// handshake time in milliseconds, or null when the server refused, timed
-    /// out or failed anywhere between TCP and IPCP.
+    /// One full OpenVPN handshake against a single server through Tor. Returns
+    /// the measured handshake time in milliseconds, or null on failure.
     /// </summary>
     private static async Task<long?> ProbeServerAsync(Server server)
     {
-        var negotiated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        var parameters = new SstpParams
-        {
-            Mode = SstpMode.Probe,
-            Hostname = server.Host,
-            Port = server.Port,
-            ProxyHostname = "127.0.0.1",
-            ProxyPort = Config.ProxyPort,
-            Username = "vpn",
-            Password = "vpn",
-            DoVerifyCert = Config.ChainVerifyTlsCert
-        };
-
-        var bridge = new SharedBridge(
-            parameters,
-            CancellationToken.None,
-            builder: null,
-            protect: _ => true,
-            log: line => AppLog.D(Tag, $"probe {server.Key}: {line}"),
-            onSessionEnded: () => ended.TrySetResult(),
-            onNegotiated: () => negotiated.TrySetResult());
-
-        // The clock starts before the first byte: the TCP+SOCKS dial is part of
-        // what the user would feel picking this server.
-        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-        var controller = new Controller(bridge);
-        controller.LaunchJobMain();
-
-        try
-        {
-            Task first;
-            try
-            {
-                first = await Task.WhenAny(negotiated.Task, ended.Task)
-                    .WaitAsync(TimeSpan.FromMilliseconds(ProbeTimeoutMs))
-                    .ConfigureAwait(false);
-            }
-            catch (TimeoutException)
-            {
-                // No negotiation inside the probe window: whatever is still
-                // running must stop. Failures normally killed themselves; a
-                // raw timeout did not.
-                controller.Kill(null);
-                await WaitQuietlyAsync(ended.Task, 5_000).ConfigureAwait(false);
-                return null;
-            }
-
-            if (first != negotiated.Task)
-            {
-                return null;
-            }
-
-            // Close the probe politely so VPN Gate frees the call slot, and
-            // wait - bounded - until the teardown confirms it ended.
-            controller.Disconnect();
-            await WaitQuietlyAsync(ended.Task, 10_000).ConfigureAwait(false);
-            return stopwatch.ElapsedMilliseconds;
-        }
-        finally
-        {
-            controller.Kill(null);
-        }
-    }
-
-    /// <summary>Wait for a task, capped at <paramref name="timeoutMs"/>; false on timeout.</summary>
-    private static async Task<bool> WaitQuietlyAsync(Task task, int timeoutMs)
-    {
-        try
-        {
-            await task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs)).ConfigureAwait(false);
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
+        var text = ConfigText(server.Id);
+        if (text is null) return null;
+        var ms = await Task.Run(() => OvpnHelper.Probe(text, Config.ProxyPort, (int)ProbeTimeoutMs))
+            .ConfigureAwait(false);
+        return ms > 0 ? ms : null;
     }
 
     // -------------------------------------------------------------- URL test
 
-    /// <summary>
-    /// The delay the *live* chain adds, measured with an actual HTTP fetch.
-    ///
-    /// The chain owns the machine's default route, so this process — which is
-    /// not excluded from the chain adapter (only tor and lyrebird are) — sends
-    /// the request through the tunnel exactly like any other app. Returns -1
-    /// when the fetch failed.
-    /// </summary>
     public static async Task<int> MeasureChainUrlAsync()
     {
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();

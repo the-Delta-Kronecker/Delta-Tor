@@ -38,7 +38,7 @@ class DeltaTorApp : Application() {
         appScope.launch { BridgeStore.autoUpdateIfStale(this@DeltaTorApp) }
         appScope.launch { ReleaseChecker.check() }
         appScope.launch { InstallCounter.countInstall(this@DeltaTorApp) }
-        // Proxy chain: restore the persisted pool, then refresh it if the day
+        // Proxy chain: restore the persisted ProtonVPN pool, then refresh it if the day
         // has turned and demand the daily worker keeps it turning.
         ProxyChainManager.init(this)
         appScope.launch { ProxyChainManager.updateIfNeeded(this@DeltaTorApp) }
@@ -46,7 +46,7 @@ class DeltaTorApp : Application() {
     }
 
     /**
-     * One update of the VPN Gate pool per day, surviving the app being swiped
+     * One update of the ProtonVPN config pool per day, surviving the app being swiped
      * away. KEEP so every launch does not replace the 24-hour rhythm with a
      * fresh timer.
      */
@@ -106,27 +106,6 @@ object Config {
     var proxyPort: Int
         get() = prefs.getInt("proxy_port", DEFAULT_PROXY_PORT)
         set(value) = prefs.edit().putInt("proxy_port", value.coerceIn(1024, 65535)).apply()
-
-    /**
-     * The port an SSTP server line opens on when the host list carries none of
-     * its own. VPN Gate's default is 443, and the list honours that: a line may
-     * still override it with an explicit `host:port`.
-     */
-    const val DEFAULT_SSTP_PORT = 443
-
-    var sstpPort: Int
-        get() = prefs.getInt("sstp_default_port", DEFAULT_SSTP_PORT)
-        set(value) = prefs.edit().putInt("sstp_default_port", value.coerceIn(1, 65535)).apply()
-
-    /**
-     * Whether the chain checks the server's certificate against the system
-     * trust store. Off by default: VPN Gate hands out self-signed certificates,
-     * so verification on would refuse almost every server in the pool. The
-     * tunnel is authenticated by the PPP layer either way.
-     */
-    var chainVerifyTlsCert: Boolean
-        get() = prefs.getBoolean("chain_verify_tls_cert", false)
-        set(value) = prefs.edit().putBoolean("chain_verify_tls_cert", value).apply()
 
     /** What the live chain is measured with once it exists. */
     var chainTestUrl: String

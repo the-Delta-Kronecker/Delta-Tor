@@ -3,69 +3,93 @@ package io.deltator
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import io.deltator.tunnel.OvpnNative
 import io.deltator.util.AppLog as Log
-import kittoku.osc.SharedBridge
-import kittoku.osc.SstpMode
-import kittoku.osc.SstpParams
-import kittoku.osc.control.Controller
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.selects.select
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipInputStream
 
 
 private const val TAG = "ChainList"
 
-/** The daily-updated VPN Gate host list. Format: one `host[:port]` per line. */
-private const val HOSTLIST_URL =
-    "https://github.com/the-Delta-Kronecker/SSTP-VpnGate/raw/refs/heads/main/sstp_hosts.txt"
+/** The daily-updated ProtonVPN OpenVPN TCP configuration archive. */
+private const val CONFIG_URL =
+    "https://github.com/the-Delta-Kronecker/ProtonVPN-Configs/raw/refs/heads/main/zips/ProtonVPN_OVPN_TCP.zip"
+
+/** Schema marker for the cached list; an older-format list is discarded. */
+private const val LIST_VERSION = 2
 
 /** What an untested/failed measurement is stored as. */
 private const val NO_DELAY = -1L
 
+private const val MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
+
+private val COUNTRY_NAMES = mapOf(
+    "CA" to "Canada",
+    "CH" to "Switzerland",
+    "JP" to "Japan",
+    "MX" to "Mexico",
+    "NL" to "Netherlands",
+    "NO" to "Norway",
+    "PL" to "Poland",
+    "RO" to "Romania",
+    "SG" to "Singapore",
+    "US" to "United States"
+)
+
 /**
- * The VPN Gate server pool behind the Proxy Chain: fetches the host list once a
- * day (direct first, from behind Tor if the direct route is censored away),
- * probes each server with a *real* SSTP session, ranks the pool by measured
- * delay, and measures the live chain with a URL request once it exists.
+ * The ProtonVPN server pool behind the Proxy Chain: fetches the OVPN config
+ * archive once a day (direct first, from behind Tor if the direct route is
+ * censored away), probes each config with a *real* OpenVPN handshake through
+ * Tor, ranks the pool by measured delay, and measures the live chain with a
+ * URL request once it exists.
  *
- * Every probe is the full negotiation the tunnel itself uses — TCP to Tor's
- * SOCKS bridge, TLS, the SSTP HTTP request, LCP, auth, IPCP — because a TCP
- * connect alone says nothing about a server that answers the port but refuses
- * the hub. The probe session never attaches a TUN ([SstpMode.PROBE]).
+ * The archive contains one .ovpn per server (with the account's OpenVPN
+ * credentials embedded inline), so it is cached in app-private storage and
+ * never bundled into the APK or printed to logs.
  */
 object ProxyChainManager {
 
-    /** A section header found in the host list: one country, any count. */
+    /** A section header for the config sheet: one country, any count. */
     data class Country(val code: String, val name: String)
 
     data class Server(
+        /** Zip entry name, e.g. `nl-free-2.protonvpn.tcp.ovpn`. */
+        val id: String,
         val host: String,
         val port: Int,
         val delayMs: Long = NO_DELAY,
-        /** Where the host sits, straight from the file's section headers. */
         val countryCode: String = "",
         val countryName: String = ""
     ) {
-        val key: String get() = "$host:$port"
+        val key: String get() = id
         val tested: Boolean get() = delayMs >= 0
+
+        /** `nl-free-2.protonvpn.tcp.ovpn` -> `NL-FREE#2`. */
+        val displayName: String
+            get() {
+                val base = id.substringBefore('.').uppercase(Locale.ROOT)
+                return Regex("-(\\d+)$").replace(base) { "#" + it.groupValues[1] }
+            }
     }
 
     /** Published for the config sheet, grouped by country and already ranked. */
@@ -81,7 +105,7 @@ object ProxyChainManager {
     @Volatile
     private var updatedAtMillis = 0L
 
-    /** Section order of the last fetch: countries in exactly the file's order. */
+    /** Section order of the last fetch. */
     @Volatile
     private var countries: List<Country> = emptyList()
 
@@ -97,10 +121,11 @@ object ProxyChainManager {
 
     private val _fetching = MutableStateFlow(false)
 
-    /** True while a host-list fetch is in flight; the sheet shows it over an empty list. */
+    /** True while a config fetch is in flight; the sheet shows it over an empty list. */
     val fetching: StateFlow<Boolean> = _fetching.asStateFlow()
 
-    private fun file(context: Context) = java.io.File(context.filesDir, "proxy_chain.json")
+    private fun jsonFile(context: Context) = File(context.filesDir, "proxy_chain.json")
+    private fun archiveFile(context: Context) = File(context.filesDir, "proton_ovpn_tcp.zip")
 
     fun init(context: Context) {
         if (appContext != null) return
@@ -114,9 +139,8 @@ object ProxyChainManager {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
-     * Drop every stored probe delay. Runs at app start (a ping from a previous
-     * run is not a ping from this one) and whenever the user disconnects, so
-     * the sheet in front of them only ever carries numbers from this session.
+     * Drop every stored probe delay. Runs at app start and whenever the user
+     * disconnects, so the sheet only ever carries numbers from this session.
      */
     fun clearProbes() {
         synchronized(listLock) {
@@ -133,8 +157,13 @@ object ProxyChainManager {
 
     private fun load(context: Context) {
         try {
-            val raw = file(context).takeIf { it.exists() }?.readText() ?: return
-            val root = JSONObject(raw)
+            val file = jsonFile(context)
+            if (!file.exists()) return
+            val root = JSONObject(file.readText())
+            if (root.optInt("v", 0) != LIST_VERSION) {
+                Log.i(TAG, "cached chain list is from an older format; refetching")
+                return
+            }
             updatedAtMillis = root.optLong("updated", 0L)
             val countryArray = root.optJSONArray("countries")
             if (countryArray != null) {
@@ -147,17 +176,20 @@ object ProxyChainManager {
             val parsed = ArrayList<Server>(array.length())
             for (i in 0 until array.length()) {
                 val o = array.getJSONObject(i)
+                val id = o.optString("id", "")
+                if (id.isEmpty()) continue
                 parsed.add(
                     Server(
-                        o.getString("h"),
-                        o.getInt("p"),
+                        id,
+                        o.optString("h", ""),
+                        o.optInt("p", 443),
                         o.optLong("ms", NO_DELAY),
                         o.optString("cc", ""),
                         o.optString("cn", "")
                     )
                 )
             }
-            servers = parsed.sorted()
+            servers = parsed.sortedWith(serverOrder())
             publish()
         } catch (e: Exception) {
             Log.w(TAG, "chain list restore failed: ${e.message}")
@@ -167,6 +199,7 @@ object ProxyChainManager {
     private fun save(context: Context) {
         try {
             val root = JSONObject()
+            root.put("v", LIST_VERSION)
             root.put("updated", updatedAtMillis)
             val countryArray = JSONArray()
             countries.forEach {
@@ -179,6 +212,7 @@ object ProxyChainManager {
             val array = JSONArray()
             servers.forEach {
                 val o = JSONObject()
+                o.put("id", it.id)
                 o.put("h", it.host)
                 o.put("p", it.port)
                 o.put("ms", it.delayMs)
@@ -187,9 +221,27 @@ object ProxyChainManager {
                 array.put(o)
             }
             root.put("servers", array)
-            file(context).writeText(root.toString())
+            val tmp = File(jsonFile(context).parentFile, "proxy_chain.json.tmp")
+            tmp.writeText(root.toString())
+            if (jsonFile(context).exists()) jsonFile(context).delete()
+            tmp.renameTo(jsonFile(context))
         } catch (e: Exception) {
             Log.w(TAG, "chain list save failed: ${e.message}")
+        }
+    }
+
+    private fun saveArchive(context: Context, bytes: ByteArray) {
+        try {
+            val target = archiveFile(context)
+            val tmp = File(target.parentFile, target.name + ".tmp")
+            FileOutputStream(tmp).use { it.write(bytes) }
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "config archive save failed: ${e.message}")
         }
     }
 
@@ -197,17 +249,9 @@ object ProxyChainManager {
         _listState.value = ListState(servers, updatedAtMillis, countries)
     }
 
-    /**
-     * Sorted list view: countries first, in the order the host file declared
-     * them, then measured delay inside each country, then whatever the file
-     * itself put last. Unknown countries (an older list without headers) sink
-     * below every declared one, so a fetch with sections always wins.
-     */
-    private fun List<Server>.sorted(): List<Server> =
-        sortedWith(
-            compareBy<Server> { countryIndex(it.countryCode) }
-                .thenBy { if (it.delayMs < 0) Long.MAX_VALUE else it.delayMs }
-        )
+    private fun serverOrder(): Comparator<Server> =
+        compareBy<Server> { countryIndex(it.countryCode) }
+            .thenBy { if (it.delayMs < 0) Long.MAX_VALUE else it.delayMs }
 
     /** List position of a country code: everything undeclared trails the declared. */
     private fun countryIndex(code: String): Int {
@@ -224,7 +268,8 @@ object ProxyChainManager {
     suspend fun updateIfNeeded(context: Context) {
         init(context)
         val freshEnough = servers.isNotEmpty() &&
-            System.currentTimeMillis() - updatedAtMillis < REFRESH_MILLIS
+            System.currentTimeMillis() - updatedAtMillis < REFRESH_MILLIS &&
+            archiveFile(context).exists()
         if (freshEnough) return
 
         updateNow(context)
@@ -232,31 +277,24 @@ object ProxyChainManager {
 
     /**
      * Fetch, parse, dedupe, keep previous measurements where the key survives.
-     *
-     * Returns false when both routes failed or the list came back empty — and
-     * when a fetch is already running — so the sheet knows to offer a retry
-     * instead of assuming the empty list is final.
      */
     suspend fun updateNow(context: Context): Boolean {
         if (!_fetching.compareAndSet(false, true)) return false
         try {
-            val text = withContext(Dispatchers.IO) { fetchDirect() } ?: run {
+            val bytes = withContext(Dispatchers.IO) { fetchDirect() } ?: run {
                 Log.i(TAG, "direct fetch failed, retrying behind Tor")
                 withContext(Dispatchers.IO) { fetchBehindTor() }
             } ?: run {
-                Log.w(TAG, "host list fetch failed on both routes")
+                Log.w(TAG, "config archive fetch failed on both routes")
                 return false
             }
 
-            val parsed = parse(text)
+            val parsed = parseArchive(bytes)
             if (parsed.isEmpty()) {
-                Log.w(TAG, "host list came back empty")
+                Log.w(TAG, "config archive came back empty")
                 return false
             }
 
-            // Country sections: however many, in whatever order this fetch brought
-            // them. The sheet mirrors this order exactly, so a new country tomorrow
-            // (or a missing one) is picked up with no code change.
             val orderedCountries = linkedMapOf<String, String>()
             parsed.forEach {
                 if (it.countryCode.isNotBlank()) orderedCountries.putIfAbsent(it.countryCode, it.countryName)
@@ -264,30 +302,30 @@ object ProxyChainManager {
             countries = orderedCountries.map { Country(it.key, it.value) }
 
             val previous = servers.associateBy({ it.key }, { it })
-            // Fresh country facts always win; only the delay measurement survives
-            // from the previous list.
             val merged = parsed.map { fresh ->
                 val prior = previous[fresh.key]
                 if (prior != null) fresh.copy(delayMs = prior.delayMs) else fresh
-            }
+            }.sortedWith(serverOrder())
+
+            saveArchive(context.applicationContext, bytes)
             updatedAtMillis = System.currentTimeMillis()
-            servers = merged.sorted()
+            servers = merged
             save(context.applicationContext)
             publish()
-            Log.i(TAG, "host list updated: ${merged.size} servers, ${countries.size} countries")
+            Log.i(TAG, "config archive updated: ${merged.size} servers, ${countries.size} countries")
             return true
         } finally {
             _fetching.value = false
         }
     }
 
-    private fun fetchDirect(): String? = fetch(viaTor = false)
+    private fun fetchDirect(): ByteArray? = fetch(viaTor = false)
 
-    private fun fetchBehindTor(): String? = fetch(viaTor = true)
+    private fun fetchBehindTor(): ByteArray? = fetch(viaTor = true)
 
-    private fun fetch(viaTor: Boolean): String? {
+    private fun fetch(viaTor: Boolean): ByteArray? {
         return try {
-            val url = URL(HOSTLIST_URL)
+            val url = URL(CONFIG_URL)
             val connection = if (viaTor) {
                 url.openConnection(
                     Proxy(
@@ -299,64 +337,103 @@ object ProxyChainManager {
                 url.openConnection(Proxy.NO_PROXY)
             }
             connection.connectTimeout = 15_000
-            connection.readTimeout = 20_000
-            connection.getInputStream().bufferedReader().use { it.readText() }
+            connection.readTimeout = 30_000
+            connection.getInputStream().use { input ->
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_ARCHIVE_BYTES) return null
+                    out.write(buffer, 0, n)
+                }
+                out.toByteArray()
+            }
         } catch (e: Exception) {
+            Log.d(TAG, "fetch (${if (viaTor) "tor" else "direct"}) failed: ${e.message}")
             null
         }
     }
 
     /**
-     * Parses the host list. Lines under a `=== Country (CC) ===` section header
-     * inherit that country; every header is discovered at fetch time, so the
-     * country set can freely change day to day. Hosts before any header get no
-     * country and render in an "unknown" group.
+     * Parses the OVPN archive. Each entry's filename carries the country and
+     * server name (`ca-free-7.protonvpn.tcp.ovpn`); the remote lines give the
+     * endpoint, with the standard 443 port preferred for display.
      */
-    private fun parse(text: String): List<Server> {
-        val defaultPort = Config.sstpPort
-        val section = Regex("""^===\s*(.+?)\s*\(([A-Za-z]{2})\)""")
+    private fun parseArchive(bytes: ByteArray): List<Server> {
         val seen = HashSet<String>()
         val out = ArrayList<Server>()
-        var currentName = ""
-        var currentCode = ""
-        text.lines().forEach { raw ->
-            val line = raw.trim()
-            if (line.isEmpty() || line.startsWith("#")) return@forEach
+        val countryPattern = Regex("""^([a-zA-Z]{2})-""")
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                val name = entry.name.substringAfterLast('/')
+                if (!name.endsWith(".ovpn", ignoreCase = true)) continue
+                val text = zip.readBytes().toString(Charsets.UTF_8)
+                val remotes = parseRemotes(text)
+                if (remotes.isEmpty()) continue
+                val chosen = remotes.firstOrNull { it.second == 443 } ?: remotes.first()
 
-            val header = section.find(line)
-            if (header != null) {
-                currentName = header.groupValues[1].trim()
-                currentCode = header.groupValues[2].uppercase(Locale.ROOT)
-                return@forEach
-            }
-
-            val colon = line.lastIndexOf(':')
-            val suffix = if (colon > 0) line.substring(colon + 1) else ""
-            val (host, port) = if (colon > 0 && suffix.isNotEmpty() && suffix.all(Char::isDigit)) {
-                line.substring(0, colon) to suffix.toInt()
-            } else {
-                line to defaultPort
-            }
-            if (host.isBlank()) return@forEach
-
-            val normalized = host.lowercase(Locale.ROOT)
-            if (seen.add("$normalized:$port")) {
-                out.add(Server(normalized, port, NO_DELAY, currentCode, currentName))
+                val cc = countryPattern.find(name)?.groupValues?.get(1)?.uppercase(Locale.ROOT).orEmpty()
+                val cn = COUNTRY_NAMES[cc] ?: cc
+                if (seen.add(name)) {
+                    out.add(Server(name, chosen.first, chosen.second, NO_DELAY, cc, cn))
+                }
             }
         }
         return out
     }
 
+    private fun parseRemotes(text: String): List<Pair<String, Int>> {
+        val out = ArrayList<Pair<String, Int>>()
+        text.lineSequence().forEach { raw ->
+            val line = raw.trim()
+            if (!line.startsWith("remote ")) return@forEach
+            val fields = line.split(Regex("""\s+"""))
+            if (fields.size < 2) return@forEach
+            val host = fields[1].lowercase(Locale.ROOT)
+            val port = fields.getOrNull(2)?.toIntOrNull() ?: 443
+            if (host.isNotEmpty() && port in 1..65535) out.add(host to port)
+        }
+        return out
+    }
+
+    fun findById(id: String): Server? = servers.firstOrNull { it.id == id }
+
+    /** The raw .ovpn content for a cached server, or null if the archive is gone. */
+    fun configText(id: String): String? {
+        val context = appContext ?: return null
+        val archive = archiveFile(context)
+        if (!archive.exists()) return null
+        return try {
+            ZipInputStream(archive.inputStream().buffered()).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    val name = entry.name.substringAfterLast('/')
+                    if (name == id) {
+                        return zip.readBytes().toString(Charsets.UTF_8)
+                    }
+                }
+                null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "config read failed for $id: ${e.message}")
+            null
+        }
+    }
+
     // ---------------------------------------------------------------- ranking
 
     /**
-     * The [limit] best servers apart from [exclude]: ranked by the last real
+     * The [limit] best servers apart from [excludeId]: ranked by the last real
      * probe, untested ones last. This is what the engine falls back to when a
      * server dies.
      */
-    fun bestServers(exclude: String?, limit: Int): List<Server> {
+    fun bestServers(excludeId: String?, limit: Int): List<Server> {
         return servers
-            .filter { it.key != exclude }
+            .filter { it.id != excludeId }
             .sortedBy { if (it.delayMs < 0) Long.MAX_VALUE else it.delayMs }
             .take(limit)
     }
@@ -365,14 +442,11 @@ object ProxyChainManager {
 
     private const val BATCH_SIZE = 10
 
-    private const val PROBE_TIMEOUT_MS = 45_000L
+    private const val PROBE_TIMEOUT_MS = 45_000
 
     /**
-     * Probe every server with a real SSTP session, [BATCH_SIZE] at a time.
-     *
-     * Progress is published through [AppState.updateChain] so the sheet can
-     * watch it without polling. When all servers have been probed the pool is
-     * re-ranked and persisted.
+     * Probe every server with a real OpenVPN handshake through Tor,
+     * [BATCH_SIZE] at a time.
      */
     suspend fun testAll(): Boolean {
         if (testing) return false
@@ -406,11 +480,9 @@ object ProxyChainManager {
                 }.forEach { it.join() }
             }
 
-            // Persist the final full ranking; the live view was already kept
-            // up to date one measurement at a time.
             servers = servers
                 .map { it.copy(delayMs = results[it.key] ?: NO_DELAY) }
-                .sorted()
+                .sortedWith(serverOrder())
             if (context != null) save(context)
             publish()
             Log.i(TAG, "probe finished: ${results.size}/${pool.size} reachable")
@@ -428,75 +500,22 @@ object ProxyChainManager {
         synchronized(listLock) {
             servers = servers
                 .map { if (it.key == key) it.copy(delayMs = delayMs) else it }
-                .sorted()
+                .sortedWith(serverOrder())
             publish()
         }
     }
 
     /**
-     * One full SSTP negotiation against a single server. Returns the measured
-     * handshake time in milliseconds, or null when the server refused, timed
-     * out or failed anywhere between TCP and IPCP.
+     * One full OpenVPN handshake against a single server through Tor. Returns
+     * the measured handshake time in milliseconds, or null when the server
+     * refused, timed out or failed authentication.
      */
     private suspend fun probeServer(server: Server): Long? {
-        val negotiated = CompletableDeferred<Unit>()
-        val ended = CompletableDeferred<Unit>()
-
-        val params = SstpParams(
-            mode = SstpMode.PROBE,
-            hostname = server.host,
-            port = server.port,
-            proxyHostname = "127.0.0.1",
-            proxyPort = Config.proxyPort,
-            username = "vpn",
-            password = "vpn",
-            doVerifyCert = Config.chainVerifyTlsCert
-        )
-        val sessionScope = kotlinx.coroutines.CoroutineScope(
-            kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
-        )
-        val bridge = SharedBridge(
-            params = params,
-            scope = sessionScope,
-            builder = null,
-            protect = { true },
-            log = { line -> Log.d(TAG, "probe ${server.key}: $line") },
-            onSessionEnded = { ended.complete(Unit) },
-            onNegotiated = { negotiated.complete(Unit) }
-        )
-
-        // The clock starts before the first byte: the TCP+SOCKS dial is part of
-        // what the user would feel picking this server.
-        val startedAt = android.os.SystemClock.elapsedRealtime()
-        val controller = Controller(bridge).also {
-            it.launchJobMain()
+        val text = configText(server.id) ?: return null
+        val ms = withContext(Dispatchers.IO) {
+            OvpnNative.probe(text, Config.proxyPort, PROBE_TIMEOUT_MS)
         }
-
-        try {
-            val success = withTimeoutOrNull(PROBE_TIMEOUT_MS) {
-                select<Unit> {
-                    negotiated.onAwait { }
-                    ended.onAwait { }
-                }
-                negotiated.isCompleted
-            } ?: false
-
-            if (success) {
-                // Close the probe politely so VPN Gate frees the call slot, and
-                // wait - bounded - until the teardown confirms it ended.
-                controller.disconnect()
-                withTimeoutOrNull(10_000L) { ended.await() }
-                return (android.os.SystemClock.elapsedRealtime() - startedAt).toInt().toLong()
-            }
-
-            // No negotiation: whatever is still running must stop. Failures
-            // normally killed themselves; a raw timeout did not.
-            controller.kill(null)
-            withTimeoutOrNull(5_000L) { ended.await() }
-            return null
-        } finally {
-            sessionScope.cancel()
-        }
+        return if (ms > 0) ms.toLong() else null
     }
 
     // -------------------------------------------------------------- URL test
@@ -507,14 +526,8 @@ object ProxyChainManager {
     private const val URL_TIMEOUT_MS = 10_000
 
     /**
-     * The delay the *live* chain adds, measured with an actual HTTP fetch.
-     *
-     * The socket has to travel through the chain's TUN, but the app's own
-     * package is disallowed there (it has to be, for Tor underneath), so the
-     * fetch is bound instead to the TRANSPORT_VPN network the chain interface
-     * created: [ConnectivityManager.getAllNetworks] exposes it, and
-     * [android.net.Network.openConnection] sends this one request through it.
-     * Returns -1 when no such network exists or the fetch failed.
+     * The delay the *live* chain adds, measured with an actual HTTP fetch
+     * bound to the TRANSPORT_VPN network the chain interface created.
      */
     suspend fun measureChainUrl(): Int {
         val context = appContext ?: return -1
@@ -546,8 +559,8 @@ object ProxyChainManager {
 }
 
 /**
- * The daily auto-update of the VPN Gate pool. Runs even when the app is closed,
- * so the list the chain falls back on is never the memory of last week.
+ * The daily auto-update of the ProtonVPN config pool. Runs even when the app
+ * is closed, so the list the chain falls back on stays fresh.
  */
 class ProxyChainWorker(
     context: Context,

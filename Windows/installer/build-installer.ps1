@@ -167,7 +167,7 @@ Get-ChildItem -Force $PublishDir | ForEach-Object { Copy-Item -Recurse $_.FullNa
 $moveToData = @(
     'DeltaTor.Core.dll', 'DeltaTor.Native.dll', 'Se7enTun.dll',
     'DeltaTor.Core.pdb', 'DeltaTor.Native.pdb', 'Se7enTun.pdb',
-    'DeltaTor.ico', 'torrc-default', 'wintun.dll',
+    'DeltaTor.ico', 'torrc-default', 'wintun.dll', 'ovpn-helper.exe',
     'bridges', 'geoip', 'flags', 'Resources')
 foreach ($name in $moveToData) {
     $src = Join-Path $stage $name
@@ -189,6 +189,7 @@ $required = @(
     'System.Windows.Forms.dll')
 $requiredData = @(
     'DeltaTor.Core.dll', 'DeltaTor.Native.dll', 'Se7enTun.dll', 'wintun.dll',
+    'ovpn-helper.exe',
     'Resources\tun2socks\tun2socks.exe', 'Resources\tun2socks\wintun.dll',
     'flags\de.png', 'torrc-default')
 foreach ($f in $required) {

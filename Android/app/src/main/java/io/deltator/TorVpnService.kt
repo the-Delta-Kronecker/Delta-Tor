@@ -22,7 +22,7 @@ import io.deltator.tunnel.ExitNodes
 import io.deltator.tunnel.FirstRunWarmup
 import io.deltator.tunnel.HevSocks5Tunnel
 import io.deltator.tunnel.ParallelTorManager
-import io.deltator.tunnel.SstpChainEngine
+import io.deltator.tunnel.OvpnChainEngine
 import io.deltator.tunnel.TorDns
 import io.deltator.tunnel.TorRunner
 import io.deltator.tunnel.TorSocksBridge
@@ -68,8 +68,7 @@ class TorVpnService : VpnService() {
         const val ACTION_WARMUP = "io.deltator.WARMUP"
         /** Abandon the first-run check where it is. */
         const val ACTION_WARMUP_CANCEL = "io.deltator.WARMUP_CANCEL"
-        internal const val EXTRA_CHAIN_HOST = "io.deltator.extra.chain_host"
-        internal const val EXTRA_CHAIN_PORT = "io.deltator.extra.chain_port"
+        internal const val EXTRA_CHAIN_SERVER = "io.deltator.extra.chain_server"
         const val CHANNEL_VPN_STATUS = "vpn_status"
         const val CHANNEL_UPDATES = "deltator_updates"
         const val NOTIFICATION_ID = 1
@@ -211,8 +210,8 @@ class TorVpnService : VpnService() {
      * Answer one raw DNS payload with Tor's own resolver.
      *
      * This is the single resolver every mode funnels through: TUN mode reaches it
-     * from [TorSocksBridge], chain mode from the SSTP core's TUN. It always uses
-     * the winning runner's `DNSPort`, so the query is resolved anonymously by Tor
+     * from [TorSocksBridge], chain mode from the OpenVPN core's DNSPort query.
+     * It always uses the winning runner's `DNSPort`, so the query is resolved anonymously by Tor
      * and never by a public resolver reached over Tor nor by the remote end of a
      * chain. A null is a failed-closed lookup, not a prompt to try elsewhere.
      */
@@ -347,9 +346,8 @@ class TorVpnService : VpnService() {
             ACTION_START_VPN -> startVpn()
             ACTION_STOP_VPN -> stopVpn()
             ACTION_CHAIN_CONNECT -> {
-                val host = intent.getStringExtra(EXTRA_CHAIN_HOST) ?: ""
-                val port = intent.getIntExtra(EXTRA_CHAIN_PORT, Config.sstpPort)
-                chainConnect(host, port)
+                val serverId = intent.getStringExtra(EXTRA_CHAIN_SERVER) ?: ""
+                chainConnect(serverId)
             }
             ACTION_CHAIN_DISCONNECT -> chainDisconnect()
             ACTION_WARMUP -> warmup()
@@ -1111,16 +1109,19 @@ class TorVpnService : VpnService() {
     }
 
     // ------------------------------------------------------------------
-    // Proxy chain: Tor → SOCKS → SSTP → VPN Gate → internet
+    // Proxy chain: Tor → SOCKS → OpenVPN → ProtonVPN → internet
     // ------------------------------------------------------------------
 
-    /** Live when a chain engine exists; [SstpChainEngine.isActive] is the truth. */
-    private var chainEngine: SstpChainEngine? = null
+    /** The winning runner's DNSPort, for the OpenVPN core's DNS interception. */
+    fun chainDnsPort(): Int = activeRunner?.dnsPort ?: 0
 
-    private fun getChainEngine(): SstpChainEngine {
+    /** Live when a chain engine exists; [OvpnChainEngine.isActive] is the truth. */
+    private var chainEngine: OvpnChainEngine? = null
+
+    private fun getChainEngine(): OvpnChainEngine {
         var engine = chainEngine
         if (engine == null) {
-            engine = SstpChainEngine(this)
+            engine = OvpnChainEngine(this)
             chainEngine = engine
         }
         return engine
@@ -1134,9 +1135,9 @@ class TorVpnService : VpnService() {
      * Tor itself is deliberately untouched: the chain dials through its SOCKS
      * bridge, so the engines underneath stay exactly as bootstrapped.
      */
-    private fun chainConnect(host: String, port: Int) {
-        if (host.isBlank()) {
-            Log.w(TAG, "chain connect without a host; ignoring")
+    private fun chainConnect(serverId: String) {
+        if (serverId.isBlank()) {
+            Log.w(TAG, "chain connect without a server; ignoring")
             return
         }
         if (AppState.state.value.stopping) {
@@ -1147,16 +1148,21 @@ class TorVpnService : VpnService() {
             Log.w(TAG, "chain connect without a Tor bridge; ignoring")
             return
         }
+        val server = ProxyChainManager.findById(serverId)
+        if (server == null) {
+            Log.w(TAG, "chain connect for unknown server $serverId; ignoring")
+            return
+        }
         serviceScope.launch {
             val engine = getChainEngine()
             if (engine.isActive) {
                 // Another config tapped while connected: a switch, not a stop.
-                engine.switchTo(host, port)
+                engine.switchTo(serverId)
                 return@launch
             }
-            Log.i(TAG, "chain connect: $host:$port via SOCKS 127.0.0.1:${Config.proxyPort}")
+            Log.i(TAG, "chain connect: ${server.id} (${server.host}:${server.port}) via SOCKS 127.0.0.1:${Config.proxyPort}")
             teardownVpn()
-            engine.start(host, port)
+            engine.start(serverId)
         }
     }
 
@@ -1171,8 +1177,8 @@ class TorVpnService : VpnService() {
     }
 
     /** The fresh interface the chain session builds on. */
-    fun chainBuilderForSstp(): android.net.VpnService.Builder = Builder().also {
-        it.setSession("DeltaTor SSTP")
+    fun chainBuilderForOvpn(): android.net.VpnService.Builder = Builder().also {
+        it.setSession("DeltaTor OVPN")
     }
 
     /** The chain's tunnel is carrying packets: the interface is ours now. */

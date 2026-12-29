@@ -237,7 +237,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onStopVpn = { sendAction(TorVpnService.ACTION_STOP_VPN) },
                     onDisconnect = { sendAction(TorVpnService.ACTION_DISCONNECT) },
-                    onChainPick = { host, port -> sendActionChain(host, port) },
+                    onChainPick = { serverId -> sendActionChain(serverId) },
                     onUpdateBridges = { BridgeStore.update(applicationContext) }
                 )
             }
@@ -322,11 +322,10 @@ class MainActivity : ComponentActivity() {
         ContextCompat.startForegroundService(this, intent)
     }
 
-    private fun sendActionChain(host: String, port: Int) {
+    private fun sendActionChain(serverId: String) {
         val intent = Intent(this, TorVpnService::class.java).apply {
             action = TorVpnService.ACTION_CHAIN_CONNECT
-            putExtra(TorVpnService.EXTRA_CHAIN_HOST, host)
-            putExtra(TorVpnService.EXTRA_CHAIN_PORT, port)
+            putExtra(TorVpnService.EXTRA_CHAIN_SERVER, serverId)
         }
         ContextCompat.startForegroundService(this, intent)
     }
@@ -368,7 +367,7 @@ fun DeltaTorScreen(
     onPrimary: () -> Unit,
     onStopVpn: () -> Unit,
     onDisconnect: () -> Unit,
-    onChainPick: (host: String, port: Int) -> Unit,
+    onChainPick: (serverId: String) -> Unit,
     onUpdateBridges: () -> Unit,
     onWarmupStart: () -> Unit
 ) {
@@ -429,7 +428,7 @@ private fun MainScreen(
     onPrimary: () -> Unit,
     onStopVpn: () -> Unit,
     onDisconnect: () -> Unit,
-    onChainPick: (host: String, port: Int) -> Unit,
+    onChainPick: (serverId: String) -> Unit,
     onUpdateBridges: () -> Unit,
     onOpenLog: () -> Unit,
     onOpenSplitTunnel: () -> Unit,
@@ -444,7 +443,7 @@ private fun MainScreen(
     // The chain sheet is main-screen scope: the config list lives over the ring,
     // dismissed by a swipe or by picking a server.
     var showChainSheet by remember { mutableStateOf(false) }
-    var chainWarningFor by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var chainWarningFor by remember { mutableStateOf<String?>(null) }
 
     // A new release raises the dialog once per launch. The latch matters: without
     // it, dismissing the dialog would bring it straight back on the next
@@ -508,7 +507,7 @@ private fun MainScreen(
 
     val connecting = displayState.connecting || chain.status == AppState.ChainStatus.CONNECTING
     // While the chain is in flight the plain VPN state is empty on purpose --
-    // its interface was torn down before the SSTP negotiation -- so without
+    // its interface was torn down before the OpenVPN negotiation -- so without
     // folding the chain in here the ring would read OFFLINE over a live chain.
     val connected = displayState.connected || chain.status == AppState.ChainStatus.CONNECTED
     val torRunning = displayState.torRunning
@@ -581,16 +580,16 @@ private fun MainScreen(
     if (showChainSheet) {
         ProxyChainSheet(
             onClose = { showChainSheet = false },
-            onPick = { host, port ->
+            onPick = { serverId ->
                 showChainSheet = false
                 if (Config.proxyOnlyMode) {
                     // Proxy mode holds no VPN interface, and the chain is a
                     // VPN. Rather than running one underneath the other and
                     // calling that a chain, ask: switching modes is a change
                     // the user makes, not one the app makes.
-                    chainWarningFor = host to port
+                    chainWarningFor = serverId
                 } else {
-                    onChainPick(host, port)
+                    onChainPick(serverId)
                 }
             }
         )
@@ -602,7 +601,7 @@ private fun MainScreen(
             onSwitch = {
                 chainWarningFor = null
                 Config.proxyOnlyMode = false
-                onChainPick(picked.first, picked.second)
+                onChainPick(picked)
             }
         )
     }
@@ -2903,7 +2902,7 @@ private fun ProxyChainCard(
 @Composable
 private fun ProxyChainSheet(
     onClose: () -> Unit,
-    onPick: (host: String, port: Int) -> Unit
+    onPick: (serverId: String) -> Unit
 ) {
     val list by ProxyChainManager.listState.collectAsStateWithLifecycle()
     val fetching by ProxyChainManager.fetching.collectAsStateWithLifecycle()
@@ -3046,7 +3045,7 @@ private fun ProxyChainSheet(
                             ChainServerRow(
                                 server = server,
                                 testRunning = running,
-                                onClick = { onPick(server.host, server.port) }
+                                onClick = { onPick(server.id) }
                             )
                         }
                     }
@@ -3071,14 +3070,14 @@ private fun ChainServerRow(
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                server.host,
+                server.displayName,
                 style = MaterialTheme.typography.bodyMedium,
                 color = DeltaTor.Text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                "port ${server.port}",
+                "${server.host} \u00b7 port ${server.port}",
                 style = MaterialTheme.typography.labelSmall,
                 color = DeltaTor.Muted
             )

@@ -5,10 +5,10 @@ using DeltaTor.Core;
 namespace DeltaTor.App;
 
 /// <summary>
-/// The VPN Gate server sheet (MainActivity ProxyChainSheet, line 2139): the
+/// The ProtonVPN server sheet (MainActivity ProxyChainSheet, line 2139): the
 /// app's modal bottom sheet, anchored flush to the bottom of the main window.
 /// It carries the header (title, list summary, the bare TEST trigger), a
-/// scrollable list grouped by the country sections the host file declared
+/// scrollable list grouped by the country sections of the config archive
 /// (each group keeps the file's order, fastest first), the fetch states in the
 /// space the list will occupy, and per-row millisecond results that fill in as
 /// the reachability probes answer.
@@ -31,8 +31,7 @@ public sealed class ChainSheet : Form
     private const int MinWidth = 360;
 
     /// <summary>Set when a row is picked; the caller dials this config.</summary>
-    public string PickedHost { get; private set; } = "";
-    public int PickedPort { get; private set; }
+    public string PickedServerId { get; private set; } = "";
 
     // labelLarge (14sp) with 1.6 tracking, like the transport sheet's title.
     private readonly Font _titleFont =
@@ -255,8 +254,7 @@ public sealed class ChainSheet : Form
         {
             if (node.Kind != "server" || node.Server is null) continue;
             if (cy < node.Y || cy >= node.Y + node.H) continue;
-            PickedHost = node.Server.Host;
-            PickedPort = node.Server.Port;
+            PickedServerId = node.Server.Id;
             DialogResult = DialogResult.OK;
             Close();
             return;
@@ -440,7 +438,7 @@ public sealed class ChainSheet : Form
 
     private void DrawGroup(Graphics g, float y, string code, string name, int count)
     {
-        // The section names come straight from the host file, so any country
+        // The section names come from the config archive, so any country
         // the generator adds tomorrow renders here with no code change.
         var title = name.Length > 0 ? name : code.Length > 0 ? code : "unknown";
         var line = TextRenderer.MeasureText("A", _groupFont).Height;
@@ -469,10 +467,10 @@ public sealed class ChainSheet : Form
         var x = (float)Pad;
 
         using (var brush = new SolidBrush(DeltaTorTheme.Text))
-            DrawUtil.DrawSpaced(g, server.Host, _nameFont, brush,
+            DrawUtil.DrawSpaced(g, server.DisplayName, _nameFont, brush,
                 x, y + 10f, Width - Pad * 2f - 70f, 0f);
         using (var brush = new SolidBrush(DeltaTorTheme.Muted))
-            DrawUtil.DrawSpaced(g, $"port {server.Port}", _capFont, brush,
+            DrawUtil.DrawSpaced(g, $"{server.Host} \u00b7 port {server.Port}", _capFont, brush,
                 x, y + 10f + nameLine, Width - Pad * 2f - 70f, 0f);
 
         var running = AppState.Chain.TestTotal >= 0;

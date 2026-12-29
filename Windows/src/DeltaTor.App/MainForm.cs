@@ -477,7 +477,7 @@ public sealed class MainForm : Form
 
     // ---- chain folding ------------------------------------------------------
     // While the chain is in flight the plain VPN state is empty on purpose —
-    // its interface was torn down before the SSTP negotiation — so the ring,
+    // its interface was torn down before the OpenVPN negotiation — so the ring,
     // the state word and the header fold the chain in, exactly as
     // MainScreen's `connecting`/`connected` do.
 
@@ -1404,10 +1404,9 @@ public sealed class MainForm : Form
         try
         {
             using var sheet = new ChainSheet();
-            if (sheet.ShowDialog(this) == DialogResult.OK && sheet.PickedHost.Length > 0)
+            if (sheet.ShowDialog(this) == DialogResult.OK && sheet.PickedServerId.Length > 0)
             {
-                var host = sheet.PickedHost;
-                var port = sheet.PickedPort;
+                var serverId = sheet.PickedServerId;
                 if (Config.ProxyOnlyMode)
                 {
                     // Proxy mode holds no VPN interface, and the chain is a
@@ -1418,13 +1417,13 @@ public sealed class MainForm : Form
                     {
                         Config.ProxyOnlyMode = false;
                         Task.Run(ConnectCounter.CountConnect);
-                        Task.Run(() => BridgeRace.ChainConnect(host, port));
+                        Task.Run(() => BridgeRace.ChainConnect(serverId));
                     }
                 }
                 else
                 {
                     Task.Run(ConnectCounter.CountConnect);
-                    Task.Run(() => BridgeRace.ChainConnect(host, port));
+                    Task.Run(() => BridgeRace.ChainConnect(serverId));
                 }
             }
         }

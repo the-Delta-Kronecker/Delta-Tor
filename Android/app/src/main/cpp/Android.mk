@@ -19,3 +19,26 @@ LOCAL_LDFLAGS += -Wl,-z,common-page-size=16384
 LOCAL_LDFLAGS += -Wl,--gc-sections -s
 
 include $(BUILD_SHARED_LIBRARY)
+
+# Go OpenVPN core (built by Android/build-ovpn.sh into jniLibs/<abi>/libovpn.so)
+LOCAL_PATH := $(MY_LOCAL_PATH)
+include $(CLEAR_VARS)
+
+LOCAL_MODULE := ovpn
+LOCAL_SRC_FILES := ../jniLibs/$(TARGET_ARCH_ABI)/libovpn.so
+
+include $(PREBUILT_SHARED_LIBRARY)
+
+# JNI wrapper for the OpenVPN core
+LOCAL_PATH := $(MY_LOCAL_PATH)
+include $(CLEAR_VARS)
+
+LOCAL_MODULE := ovpn-jni
+LOCAL_SRC_FILES := ovpn/ovpn_jni.c
+LOCAL_SHARED_LIBRARIES := ovpn
+LOCAL_LDLIBS := -llog
+LOCAL_LDFLAGS += -Wl,-z,max-page-size=16384
+LOCAL_LDFLAGS += -Wl,-z,common-page-size=16384
+LOCAL_LDFLAGS += -Wl,--gc-sections -s
+
+include $(BUILD_SHARED_LIBRARY)

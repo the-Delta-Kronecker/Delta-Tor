@@ -889,18 +889,18 @@ public static class BridgeRace
     }
 
     // ------------------------------------------------------------------
-    // Proxy chain: Tor → SOCKS → SSTP → VPN Gate → internet
+    // Proxy chain: Tor → SOCKS → OpenVPN → ProtonVPN → internet
     // ------------------------------------------------------------------
 
-    /// <summary>Live when a chain engine exists; <see cref="SstpChainEngine.IsActive"/> is the truth.</summary>
-    private static SstpChainEngine? _chainEngine;
+    /// <summary>Live when a chain engine exists; <see cref="OvpnChainEngine.IsActive"/> is the truth.</summary>
+    private static OvpnChainEngine? _chainEngine;
 
-    private static SstpChainEngine GetChainEngine()
+    private static OvpnChainEngine GetChainEngine()
     {
         var engine = _chainEngine;
         if (engine is null)
         {
-            engine = new SstpChainEngine(
+            engine = new OvpnChainEngine(
                 () => _activeRunner,
                 OnChainEstablished,
                 OnChainExhausted,
@@ -920,11 +920,11 @@ public static class BridgeRace
     /// Tor itself is deliberately untouched: the chain dials through its SOCKS
     /// bridge, so the engines underneath stay exactly as bootstrapped.
     /// </summary>
-    public static void ChainConnect(string host, int port)
+    public static void ChainConnect(string serverId)
     {
-        if (string.IsNullOrWhiteSpace(host))
+        if (string.IsNullOrWhiteSpace(serverId))
         {
-            AppLog.W(TAG, "chain connect without a host; ignoring");
+            AppLog.W(TAG, "chain connect without a server; ignoring");
             return;
         }
         if (AppState.State.Stopping)
@@ -937,6 +937,12 @@ public static class BridgeRace
             AppLog.W(TAG, "chain connect without a Tor bridge; ignoring");
             return;
         }
+        var server = ProxyChainManager.FindById(serverId);
+        if (server is null)
+        {
+            AppLog.W(TAG, $"chain connect for unknown server {serverId}; ignoring");
+            return;
+        }
 
         _ = Task.Run(() =>
         {
@@ -944,22 +950,23 @@ public static class BridgeRace
             if (engine.IsActive)
             {
                 // Another config tapped while connected: a switch, not a stop.
-                engine.SwitchTo(host, port);
+                engine.SwitchTo(serverId);
                 return;
             }
 
-            AppLog.I(TAG, $"chain connect: {host}:{port} via SOCKS 127.0.0.1:{Config.ProxyPort}");
+            AppLog.I(TAG,
+                $"chain connect: {server.Id} ({server.Host}:{server.Port}) via SOCKS 127.0.0.1:{Config.ProxyPort}");
             TeardownVpn();
             // The chain resolves through Tor's own DNS too: point the physical
             // adapters (and the relay) at the winning runner before the chain
-            // adapter comes up, where IpTerminal picks the relay address.
+            // adapter comes up, where the helper answers DNS on the DNSPort.
             var w = _activeRunner;
             if (w != null)
             {
                 TorDns.Start(w.DnsPort);
                 TorDns.ApplyPhysical();
             }
-            engine.Start(host, port);
+            engine.Start(serverId);
         });
     }
 

@@ -78,9 +78,10 @@ that still gets through on heavily filtered networks.
 - **Exit country, live** — pick any countries; the app steers even *existing* circuits
   over the control port, so you can change country without reconnecting, and it verifies
   the real exit IP afterwards and shows the country and address.
-- **Proxy chain over VPN Gate** — add a second hop: Tor → SSTP → a public VPN Gate server
-  → internet, with a country-sorted server list, live latency tests of every server, and
-  automatic fallback to the next best server — never to a dead connection.
+- **Proxy chain over ProtonVPN** — add a second hop: Tor → OpenVPN (TCP) → a ProtonVPN
+  server → internet, using the daily ProtonVPN OVPN config archive, with a country-sorted
+  server list, live latency tests of every server, and automatic fallback to the next best
+  server — never to a dead connection.
 - **Split tunneling** — per installed app: through the tunnel, or bypass.
 - **Proxy-only mode** — no VPN interface: Tor runs and any SOCKS5-capable app points at
   the endpoint shown on screen.
@@ -165,7 +166,8 @@ prefs.json             your settings (language, mode, transports, exit countries
 bridge-memory.json     the bridges that worked on your network, with counts
 bridges\               the downloaded bridge list cache (refreshed daily)
 tor\                   Tor's own state per runner (consensus, guards)
-proxy_chain.json       the VPN Gate server pool
+proxy_chain.json       the ProtonVPN server pool
+proton_ovpn_tcp.zip    the cached ProtonVPN OVPN config archive
 torrc.template         your edited torrc, if you changed it
 tor_last.torrc         the torrc written for the last connect
 logs\                  recorded connection logs, only while recording is on
@@ -230,9 +232,9 @@ ported to .NET 8 / WinForms, shipped as an installer with the portable folder in
   bypass routes for Tor's own traffic so the tunnel never loops into itself. Asks for elevation.
 - **System proxy** — Tor runs and the system points at it; the lighter option that carries only
   apps using the Windows system proxy, and needs no elevation.
-- **Proxy chain over VPN Gate** — the same second hop as on Android: Tor → SSTP → a public
-  VPN Gate server, with the country-sorted server sheet, live per-server latency tests and
-  automatic fallback. Runs on its own Wintun adapter; asks for elevation.
+- **Proxy chain over ProtonVPN** — the same second hop as on Android: Tor → OpenVPN (TCP)
+  → a ProtonVPN server, with the country-sorted server sheet, live per-server latency tests
+  and automatic fallback. Runs on its own Wintun adapter; asks for elevation.
 - **DNS through Tor** — in every mode that captures or redirects traffic (system proxy, full
   tunnel, proxy chain) each adapter's resolver is pointed at Tor's own `DNSPort` through a
   loopback relay on port 53, so no query ever goes to the ISP or a public resolver. It is
@@ -324,13 +326,19 @@ port, steering existing circuits without a reconnect.
 
 ### The proxy chain engine
 
-Every server probe is a full SSTP negotiation — TCP to Tor's SOCKS bridge, TLS, the SSTP
-HTTP request, LCP, auth, IPCP — never a bare TCP connect, because a port that answers but
-refuses the hub is not a working server. The chain's live delay is measured with a real
-HTTP request bound to the chain's own VPN network. The host list updates itself once a
-day in the background, direct first and from behind Tor if the direct route is censored;
-opening the sheet with an empty list triggers a fetch, with a retry line if both routes
-fail.
+Every server probe is a full OpenVPN handshake — TCP to Tor's SOCKS bridge, tls-crypt
+control channel, TLS, key method 2 user/pass authentication, PUSH_REPLY — never a bare TCP
+connect, because a port that answers but rejects the OpenVPN session is not a working
+server. The chain runs the OpenVPN protocol in a small Go core (MIT-licensed
+[galang-rs/ovpn](https://github.com/galang-rs/ovpn) fork with tls-crypt added): on Android
+it is compiled once per ABI as `libovpn.so` behind a JNI wrapper, on Windows it runs as
+`ovpn-helper.exe` over a framed pipe. DNS read off the chain TUN is answered by Tor's own
+`DNSPort`, never by the ProtonVPN resolver. The chain's live delay is measured with a real
+HTTP request bound to the chain's own VPN network. The OVPN config archive updates itself
+once a day in the background, direct first and from behind Tor if the direct route is
+censored; opening the sheet with an empty list triggers a fetch, with a retry line if both
+routes fail. The archive embeds the account's OpenVPN credentials, so it is kept only in
+the app's private data folder and never bundled into the APK or installer.
 
 ### What is inside the apps
 
@@ -361,6 +369,7 @@ build files (`compileSdk 36`, `ndk 29.0.14206865`, JDK 17).
 
 ```bash
 bash Android/fetch-tor.sh                      # fetch the runnable tor core + default torrc per ABI (verified)
+bash Android/build-ovpn.sh                     # build libovpn.so for every ABI (needs Go + NDK)
 ./Android/gradlew -p Android assembleDebug     # per-ABI debug APKs
 ./Android/gradlew -p Android assembleRelease   # signed per-ABI release APKs + universal
 ```
@@ -379,6 +388,7 @@ exist:
 
 ```powershell
 ./Windows/fetch-binaries.ps1              # official bundle + fork core + wintun, verified
+./Windows/build-ovpn.ps1                  # builds ovpn-helper.exe (needs Go)
 bash Windows/native/build-hev.sh          # from an MSYS2 shell: builds hev-socks5-tunnel.dll
 dotnet build Windows/DeltaTor.sln -c Release
 ```
@@ -445,8 +455,9 @@ needed. One `v*` tag publishes both platforms' assets to the same GitHub release
 ### Privacy
 
 - No account, no analytics, no telemetry, no crash reporting on the main builds.
-- The only outbound requests are the bridge list download, the VPN Gate host list, the
-  update check, and a single one-time request per installation used to count installs.
+- The only outbound requests are the bridge list download, the ProtonVPN OVPN config
+  archive, the update check, and a single one-time request per installation used to count
+  installs.
 - All traffic goes through Tor once the tunnel is up; the app's own requests (bridges,
   updates, host list) go direct, never through the tunnel.
 
@@ -455,5 +466,5 @@ needed. One `v*` tag publishes both platforms' assets to the same GitHub release
 DeltaTor is licensed under the **MIT License** — see [`LICENSE`](LICENSE).
 
 Third-party components keep their own licenses: Tor and lyrebird are BSD 3-Clause,
-`hev-socks5-tunnel` is MIT, and the exact terms of every vendored component are in its own
-`LICENSE` file.
+`hev-socks5-tunnel` is MIT, `ovpn-core` is a fork of galang-rs/ovpn (MIT), and the exact
+terms of every vendored component are in its own `LICENSE` file.
