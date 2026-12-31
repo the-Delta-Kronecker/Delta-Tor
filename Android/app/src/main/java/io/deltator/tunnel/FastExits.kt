@@ -104,6 +104,34 @@ object FastExits {
 
     fun cacheFile(context: Context): File = File(context.filesDir, "fast-exits.json")
 
+    /** Fingerprint file handed to Tor via ConfluxExitFile. */
+    fun exitFile(context: Context): File = File(context.filesDir, "fast-exits.txt")
+
+    /**
+     * Write the active fingerprints to [exitFile] for Tor's ConfluxExitFile
+     * option. Returns the file path, or null when fast exits are
+     * disabled/stale/invalid (in which case Tor keeps normal exits).
+     */
+    fun ensureExitFile(context: Context): String? {
+        val fps = activeFingerprints()
+        if (fps.isEmpty()) return null
+        return try {
+            val target = exitFile(context)
+            val content = fps.joinToString("\n") + "\n"
+            val tmp = File(target.parentFile, "fast-exits.txt.${System.nanoTime()}.tmp")
+            tmp.writeText(content)
+            try {
+                if (!tmp.renameTo(target)) target.writeText(content)
+            } finally {
+                tmp.delete()
+            }
+            target.absolutePath
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not write fast exit file: ${e.message}")
+            null
+        }
+    }
+
     fun isStale(): Boolean {
         val at = generatedAtMs
         return at <= 0L || System.currentTimeMillis() - at > MAX_AGE_MS
@@ -112,7 +140,7 @@ object FastExits {
     /** True when the option is on and the cached list is usable. */
     fun isUsable(): Boolean = enabled && relays.size >= MIN_EXITS && !isStale()
 
-    /** Fingerprints to push as ExitNodes, or empty when normal selection applies. */
+    /** Fingerprints for ConfluxExitFile, or empty when normal exit selection applies. */
     fun activeFingerprints(): List<String> {
         if (!isUsable()) return emptyList()
         return relays.map { it.fingerprint }

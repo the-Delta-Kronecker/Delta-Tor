@@ -105,7 +105,7 @@ public static class FastExits
     /// <summary>True when the option is on and the cached list is usable.</summary>
     public static bool IsUsable => Enabled && Count >= MinExits && !IsStale;
 
-    /// <summary>Fingerprints to push as ExitNodes, or empty when normal selection applies.</summary>
+    /// <summary>Fingerprints for ConfluxExitFile, or empty when normal exit selection applies.</summary>
     public static IReadOnlyList<string> ActiveFingerprints =>
         IsUsable
             ? Relays.Select(r => r.Fingerprint).ToList()
@@ -137,6 +137,44 @@ public static class FastExits
     }
 
     public static string CacheFile => Path.Combine(AppPaths.Root, "fast-exits.json");
+
+    /// <summary>Fingerprint file handed to Tor via ConfluxExitFile.</summary>
+    public static string ExitFile => Path.Combine(AppPaths.Root, "fast-exits.txt");
+
+    /// <summary>
+    /// Write the active fingerprints to <see cref="ExitFile"/> for Tor's
+    /// ConfluxExitFile option. Returns the file path, or null when fast exits
+    /// are disabled/stale/invalid (in which case Tor keeps normal exits).
+    /// </summary>
+    public static string? EnsureExitFile()
+    {
+        var fps = ActiveFingerprints;
+        if (fps.Count == 0) return null;
+        try
+        {
+            Directory.CreateDirectory(AppPaths.Root);
+            var tmp = ExitFile + "." + Environment.ProcessId + "." +
+                      Environment.CurrentManagedThreadId + ".tmp";
+            File.WriteAllText(tmp, string.Join("\n", fps) + "\n");
+            try
+            {
+                File.Move(tmp, ExitFile, true);
+            }
+            catch
+            {
+                // Parallel runners can race to replace the same file; if
+                // another one landed the identical list, use it.
+                try { File.Delete(tmp); } catch { /* best effort */ }
+                if (!File.Exists(ExitFile)) throw;
+            }
+            return ExitFile;
+        }
+        catch (Exception e)
+        {
+            AppLog.W(TAG, $"Could not write {ExitFile}: {e.Message}");
+            return null;
+        }
+    }
 
     private static long LastRefreshMillis
     {

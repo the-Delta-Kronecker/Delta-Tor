@@ -173,30 +173,34 @@ public sealed partial class TorRunner
     /// </summary>
     private void ApplyExitNodesLater()
     {
-        var fastFps = FastExits.ActiveFingerprints;
+        // Fast exits are applied at startup through torrc's ConfluxExitFile,
+        // so every new conflux set picks from that list while Conflux stays
+        // enabled. There is no control-port switch and no country override.
+        if (FastExits.Enabled)
+        {
+            var fastFps = FastExits.ActiveFingerprints;
+            if (fastFps.Count > 0)
+                AppLog.I(TagExit, $"[{_name}] fast exits ACTIVE via ConfluxExitFile ({fastFps.Count} relays; Conflux enabled)");
+            else
+                AppLog.W(TagExit, $"[{_name}] fast exits enabled but not usable ({FastExits.FallbackReason}); using normal exits");
+            return;
+        }
+
         var ccs = ExitNodes.CurrentCodes()
             .Select(c => c.Trim().ToUpperInvariant())
             .Where(c => c.Length == 2 && c.All(ch => ch is >= 'A' and <= 'Z'))
             .Distinct(StringComparer.Ordinal)
             .ToList();
-        if (fastFps.Count == 0 && ccs.Count == 0)
-        {
-            if (FastExits.Enabled && FastExits.FallbackReason is { } reason)
-                AppLog.W(TagExit, $"[{_name}] fast exits enabled but not applied ({reason}); using normal exits");
-            return;
-        }
+        if (ccs.Count == 0) return;
         if (Interlocked.CompareExchange(ref _exitApplied, 1, 0) != 0) return;
         var port = _controlPort;
         if (port <= 0) return;
-        var useFast = fastFps.Count > 0;
         var thread = new Thread(() =>
         {
             var ok = false;
             try
             {
-                ok = useFast
-                    ? ApplyFastExitsViaControl(port, fastFps)
-                    : ApplyExitNodesViaControl(port, ccs);
+                ok = ApplyExitNodesViaControl(port, ccs);
             }
             catch (Exception e)
             {
@@ -204,9 +208,7 @@ public sealed partial class TorRunner
             }
             _exitAppliedDone.Set();
             AppLog.I(TagExit,
-                useFast
-                    ? $"[{_name}] fast exits {(ok ? "ACTIVE" : "NOT applied")} ({fastFps.Count} relays; StrictNodes 0)"
-                    : $"[{_name}] exit nodes {(ok ? "ACTIVE" : "NOT applied")} ({string.Join(",", ccs)}; StrictNodes 0)");
+                $"[{_name}] exit nodes {(ok ? "ACTIVE" : "NOT applied")} ({string.Join(",", ccs)}; StrictNodes 0)");
         });
         thread.IsBackground = true;
         thread.Name = $"{_name}-exit-apply";
@@ -226,31 +228,6 @@ public sealed partial class TorRunner
         var exitValue = string.Join(",", ccs.Select(c => "{" + c + "}"));
         AppLog.I(TagExit, $"=== EXIT NODE |> {_name} |> {string.Join(",", ccs)} ===");
         AppLog.I(TagExit, $"[{_name}] official geoip in use for {string.Join(",", ccs)}");
-        AppLog.I(TagExit, $"[{_name}] control port: {_listenHost}:{port}");
-        return SendControl(port, new[]
-        {
-            new ControlCommand("AUTHENTICATE", Optional: false),
-            new ControlCommand($"SETCONF ExitNodes=\"{exitValue}\"", Optional: false),
-            new ControlCommand("SETCONF StrictNodes=0", Optional: false),
-            new ControlCommand("SETCONF MaxCircuitDirtiness=600", Optional: true),
-            new ControlCommand("SETCONF ConfluxEnabled=0", Optional: true),
-            new ControlCommand("SETCONF CircuitBuildTimeout=180", Optional: true),
-            new ControlCommand("SETCONF LearnCircuitBuildTimeout=1", Optional: true),
-            new ControlCommand("SIGNAL NEWNYM", Optional: true),
-            new ControlCommand("GETCONF ExitNodes", Optional: false),
-            new ControlCommand("GETCONF StrictNodes", Optional: false)
-        });
-    }
-
-    /// <summary>
-    /// Apply the shared fast-exit fingerprints. StrictNodes stays 0 so the list
-    /// steers Tor strongly but can never make a circuit impossible to build if
-    /// every listed relay has gone away since the last refresh.
-    /// </summary>
-    private bool ApplyFastExitsViaControl(int port, IReadOnlyList<string> fps)
-    {
-        var exitValue = string.Join(",", fps);
-        AppLog.I(TagExit, $"=== FAST EXITS |> {_name} |> {fps.Count} relays ===");
         AppLog.I(TagExit, $"[{_name}] control port: {_listenHost}:{port}");
         return SendControl(port, new[]
         {
@@ -961,13 +938,17 @@ public sealed partial class TorRunner
             .Where(c => c.Length == 2 && c.All(ch => ch is >= 'A' and <= 'Z'))
             .Distinct(StringComparer.Ordinal)
             .ToList();
-        var fastFps = FastExits.ActiveFingerprints;
-        // Exit steering needs the control port (see ApplyExitNodesLater), and
+        var fastExitFile = FastExits.EnsureExitFile();
+        var fastExitConfig = fastExitFile != null
+            ? $"ConfluxExitFile {Quote(fastExitFile)}\nConfluxExitFileStrict 0\n"
+            : "";
+        // Country steering needs the control port (see ApplyExitNodesLater), and
         // so does traffic accounting: in the proxy modes there is no tunnel to
         // count bytes, so Tor's own GETINFO accounting is the only source. The
         // port is loopback-only, so the extra listener is the same exposure as
         // the SOCKS port beside it.
-        if (fastFps.Count > 0 || exitCodes.Count > 0 || Config.SystemProxyMode || Config.ProxyOnlyMode)
+        if ((!FastExits.Enabled && exitCodes.Count > 0) ||
+            Config.SystemProxyMode || Config.ProxyOnlyMode)
         {
             _controlPort = FreeEphemeralPort();
         }
@@ -975,6 +956,7 @@ public sealed partial class TorRunner
         var templateLines = TorrcSettings.TemplateLines();
         var torrcContent =
             $"{commonStr}\n{string.Join("\n", templateLines)}\n{pluginDirectives.ToString().Trim()}\n{bridgeDirectives.ToString().Trim()}\n" +
+            fastExitConfig +
             (_controlPort > 0 ? $"ControlPort {_listenHost}:{_controlPort}\n" : "");
         File.WriteAllText(torrcFile, torrcContent);
         try

@@ -99,35 +99,36 @@ class TorRunner(
      * "ExitNode" log section so a device-side failure is visible in the app log.
      */
     private fun applyExitNodesLater() {
-        val fastFps = FastExits.activeFingerprints()
+        // Fast exits are applied at startup through torrc's ConfluxExitFile,
+        // so every new conflux set picks from that list while Conflux stays
+        // enabled. There is no control-port switch and no country override.
+        if (FastExits.enabled) {
+            val fastFps = FastExits.activeFingerprints()
+            if (fastFps.isNotEmpty()) {
+                Log.i(TAG_EXIT, "[$name] fast exits ACTIVE via ConfluxExitFile (${fastFps.size} relays; Conflux enabled)")
+            } else {
+                Log.w(TAG_EXIT, "[$name] fast exits enabled but not usable (${FastExits.fallbackReason()}); using normal exits")
+            }
+            return
+        }
+
         val ccs = ExitNodes.currentCodes()
             .map { it.trim().uppercase() }
             .filter { it.length == 2 && it.all { c -> c in 'A'..'Z' } }
             .distinct()
-        if (fastFps.isEmpty() && ccs.isEmpty()) {
-            if (FastExits.enabled) {
-                Log.w(TAG_EXIT, "[$name] fast exits enabled but not applied (${FastExits.fallbackReason()}); using normal exits")
-            }
-            return
-        }
+        if (ccs.isEmpty()) return
         if (!exitApplied.compareAndSet(false, true)) return
         val port = controlPort
         if (port <= 0) return
-        val useFast = fastFps.isNotEmpty()
         Thread({
             var ok = false
             try {
-                ok = if (useFast) applyFastExitsViaControl(port, fastFps)
-                else applyExitNodesViaControl(port, ccs)
+                ok = applyExitNodesViaControl(port, ccs)
             } catch (e: Exception) {
                 Log.w(TAG_EXIT, "[$name] could not apply via control port $port: ${e.message}")
             }
             exitAppliedLatch.countDown()
-            Log.i(
-                TAG_EXIT,
-                if (useFast) "[$name] fast exits ${if (ok) "ACTIVE" else "NOT applied"} (${fastFps.size} relays; StrictNodes 0)"
-                else "[$name] exit nodes ${if (ok) "ACTIVE" else "NOT applied"} (${ccs.joinToString(",")}; StrictNodes 0)"
-            )
+            Log.i(TAG_EXIT, "[$name] exit nodes ${if (ok) "ACTIVE" else "NOT applied"} (${ccs.joinToString(",")}; StrictNodes 0)")
         }, "$name-exit-apply").also { it.isDaemon = true; it.start() }
     }
 
@@ -148,32 +149,6 @@ class TorRunner(
         val exitValue = ccs.joinToString(",") { "{$it}" }
         Log.i(TAG_EXIT, "=== EXIT NODE |> $name |> ${ccs.joinToString(",")} ===")
         Log.i(TAG_EXIT, "[$name] geoip: built earlier for ${ccs.joinToString(",")}")
-        Log.i(TAG_EXIT, "[$name] control port: $listenHost:$port")
-        return sendControl(
-            port,
-            listOf(
-                ControlCommand("AUTHENTICATE", optional = false),
-                ControlCommand("SETCONF ExitNodes=\"$exitValue\"", optional = false),
-                ControlCommand("SETCONF StrictNodes=0", optional = false),
-                ControlCommand("SETCONF MaxCircuitDirtiness=600", optional = true),
-                ControlCommand("SETCONF ConfluxEnabled=0", optional = true),
-                ControlCommand("SETCONF CircuitBuildTimeout=180", optional = true),
-                ControlCommand("SETCONF LearnCircuitBuildTimeout=1", optional = true),
-                ControlCommand("SIGNAL NEWNYM", optional = true),
-                ControlCommand("GETCONF ExitNodes", optional = false),
-                ControlCommand("GETCONF StrictNodes", optional = false)
-            )
-        )
-    }
-
-    /**
-     * Apply the shared fast-exit fingerprints. StrictNodes stays 0 so the list
-     * steers Tor strongly but can never make a circuit impossible to build if
-     * every listed relay has gone away since the last refresh.
-     */
-    private fun applyFastExitsViaControl(port: Int, fps: List<String>): Boolean {
-        val exitValue = fps.joinToString(",")
-        Log.i(TAG_EXIT, "=== FAST EXITS |> $name |> ${fps.size} relays ===")
         Log.i(TAG_EXIT, "[$name] control port: $listenHost:$port")
         return sendControl(
             port,
@@ -755,14 +730,20 @@ class TorRunner(
             .map { it.trim().uppercase() }
             .filter { it.length == 2 && it.all { c -> c in 'A'..'Z' } }
             .distinct()
-        val fastFps = FastExits.activeFingerprints()
-        val needsExitControl = fastFps.isNotEmpty() || exitCodes.isNotEmpty()
+        val fastExitFile = FastExits.ensureExitFile(context)
+        val fastExitConfig = if (fastExitFile != null) {
+            "ConfluxExitFile $fastExitFile\nConfluxExitFileStrict 0\n"
+        } else {
+            ""
+        }
+        val needsExitControl = !FastExits.enabled && exitCodes.isNotEmpty()
         if (needsExitControl) {
             controlPort = freeEphemeralPort()
         }
 
         val templateLines = supportedTemplateLines(TorrcSettings.templateLines())
         val torrcContent = "$common\n${templateLines.joinToString("\n")}\n${pluginDirectives.toString().trim()}\n${bridgeDirectives.toString().trim()}\n" +
+            fastExitConfig +
             (if (needsExitControl) "ControlPort $listenHost:$controlPort\n" else "")
         torrcFile.writeText(torrcContent)
         try {

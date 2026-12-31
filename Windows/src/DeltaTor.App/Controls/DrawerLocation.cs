@@ -149,8 +149,8 @@ public sealed partial class DrawerPanel
 
         var status = FastExits.Summary;
         var desc = FastExits.Enabled
-            ? $"On. Tor prefers the shared fast-exit list ({status}). StrictNodes stays 0 so Tor can still fall back."
-            : $"Off. Turn on to steer Tor toward the shared fast-exit list ({status}).";
+            ? $"On. New conflux sets use the shared fast-exit list ({status}) via ConfluxExitFile, so Conflux stays enabled. If none is usable, Tor falls back to normal exits."
+            : $"Off. Turn on to make new conflux sets use the shared fast-exit list ({status}).";
         var toggle = MakeToggle(x, iw, cy, "Use fast exits", desc,
             FastExits.Enabled,
             () =>

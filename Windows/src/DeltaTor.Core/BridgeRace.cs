@@ -1674,10 +1674,10 @@ public static class BridgeRace
                 .Select(c => c.Trim().ToUpperInvariant())
                 .Where(c => c.Length == 2 && c.All(ch => ch is >= 'A' and <= 'Z'))
                 .ToHashSet(StringComparer.Ordinal);
-            if (FastExits.ActiveFingerprints.Count > 0)
+            if (FastExits.Enabled)
             {
                 selected.Clear();
-                AppLog.I("ExitNode", "fast exits active; skipping country match");
+                AppLog.I("ExitNode", "fast exits enabled; skipping country match");
             }
             if (selected.Count > 0)
             {

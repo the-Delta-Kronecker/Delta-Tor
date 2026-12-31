@@ -2009,7 +2009,7 @@ private fun FastExitsCard(
             if (status.enabled) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Tor prefers these exits with StrictNodes 0, so it can still fall back if the list is unavailable.",
+                    "New conflux sets use these exits via ConfluxExitFile, so Conflux stays enabled. If none is usable, Tor falls back to normal exits.",
                     style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
                     color = DeltaTor.Muted
                 )

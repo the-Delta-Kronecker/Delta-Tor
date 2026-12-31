@@ -1968,8 +1968,8 @@ class TorVpnService : VpnService() {
         // six 8s probes competing for the circuit that was just rebuilt.
         exitLocatorJob?.cancel()
         exitLocatorJob = serviceScope.launch {
-            val selected = if (FastExits.activeFingerprints().isNotEmpty()) {
-                Log.i("ExitNode", "fast exits active; skipping country match")
+            val selected = if (FastExits.enabled) {
+                Log.i("ExitNode", "fast exits enabled; skipping country match")
                 emptyList()
             } else {
                 ExitNodes.currentCodes()
