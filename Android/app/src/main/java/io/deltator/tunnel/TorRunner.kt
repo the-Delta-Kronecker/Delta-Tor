@@ -734,7 +734,7 @@ class TorRunner(
         val fastExitConfig = if (fastExitFile != null) {
             "ConfluxExitFile $fastExitFile\nConfluxExitFileStrict 0\n"
         } else {
-            ""
+            "ConfluxExitFile 0\n"
         }
         val needsExitControl = !FastExits.enabled && exitCodes.isNotEmpty()
         if (needsExitControl) {

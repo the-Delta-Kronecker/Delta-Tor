@@ -133,7 +133,7 @@ ConfluxSetRttPct 10";
     {
         "SocksPort", "HTTPTunnelPort", "DNSPort", "ControlPort",
         "CookieAuthentication", "DataDirectory", "GeoIPFile", "GeoIPv6File",
-        "ClientTransportPlugin"
+        "ClientTransportPlugin", "ConfluxExitFile", "ConfluxExitFileStrict"
     };
 
     private static readonly char[] OptionSeparators = { ' ', '\t' };

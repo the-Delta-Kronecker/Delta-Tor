@@ -941,7 +941,7 @@ public sealed partial class TorRunner
         var fastExitFile = FastExits.EnsureExitFile();
         var fastExitConfig = fastExitFile != null
             ? $"ConfluxExitFile {Quote(fastExitFile)}\nConfluxExitFileStrict 0\n"
-            : "";
+            : "ConfluxExitFile 0\n";
         // Country steering needs the control port (see ApplyExitNodesLater), and
         // so does traffic accounting: in the proxy modes there is no tunnel to
         // count bytes, so Tor's own GETINFO accounting is the only source. The

@@ -65,7 +65,7 @@ object TorrcSettings {
     private val ENGINE_OWNED = setOf(
         "socksport", "httptunnelport", "dnsport", "controlport",
         "cookieauthentication", "datadirectory", "geoipfile", "geoipv6file",
-        "clienttransportplugin"
+        "clienttransportplugin", "confluxexitfile", "confluxexitfilestrict"
     )
 
     private val WHITESPACE = Regex("\\s+")
