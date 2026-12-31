@@ -14,7 +14,7 @@
 #      release, which is the pin for a tag that moves.
 #
 #   Default torrc (branch file, fetched on every run):
-#   https://github.com/the-Delta-Kronecker/tor/raw/refs/heads/main/torrc-windows
+#   https://github.com/the-Delta-Kronecker/tor/raw/refs/heads/test/torrc-windows
 #   -> Windows/assets/torrc-default, which the App csproj copies next to the exe
 #      and DeltaTor.Core.TorrcSettings reads as the shipped default template.
 #      There is no release asset to pin, so it is fetched on every run; a failed
@@ -65,8 +65,8 @@ $Url       = "https://dist.torproject.org/torbrowser/$Version/$Archive"
 $VendorDir = Join-Path $PSScriptRoot 'vendor'
 $TargetDir = Join-Path $VendorDir $BaseName
 
-# Default torrc from the fork's branch (see the header).
-$TorrcUrl  = 'https://github.com/the-Delta-Kronecker/tor/raw/refs/heads/main/torrc-windows'
+# Default torrc from the fork's test branch (see the header).
+$TorrcUrl  = 'https://github.com/the-Delta-Kronecker/tor/raw/refs/heads/test/torrc-windows'
 $TorrcDest = Join-Path $PSScriptRoot 'assets/torrc-default'
 
 function Write-Step([string]$Message) { Write-Host "[fetch] $Message" }

@@ -11,7 +11,7 @@
 #   Core release assets (moving 'latest' tag):
 #     https://github.com/the-Delta-Kronecker/tor/releases/download/latest/tor-android-<abi>.zip
 #   Default torrc (branch file, fetched on every run):
-#     https://github.com/the-Delta-Kronecker/tor/raw/refs/heads/main/torrc-android
+#     https://github.com/the-Delta-Kronecker/tor/raw/refs/heads/test/torrc-android
 #
 # Each core zip carries, at its ROOT, a `libtor.so` that is NOT runnable, a `tor`
 # executable, a `torrc` and data/geoip*. The fork's Android build links libtor.so
@@ -51,7 +51,7 @@ TOR_REPO="the-Delta-Kronecker/tor"
 TOR_TAG="latest"
 API_URL="https://api.github.com/repos/${TOR_REPO}/releases/tags/${TOR_TAG}"
 DOWNLOAD_BASE="https://github.com/${TOR_REPO}/releases/download/${TOR_TAG}"
-TORRC_URL="https://github.com/${TOR_REPO}/raw/refs/heads/main/torrc-android"
+TORRC_URL="https://github.com/${TOR_REPO}/raw/refs/heads/test/torrc-android"
 ABIS=(arm64-v8a armeabi-v7a)
 
 CI=0
