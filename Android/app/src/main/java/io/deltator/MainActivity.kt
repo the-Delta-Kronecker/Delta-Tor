@@ -140,6 +140,8 @@ import io.deltator.tunnel.FirstRunWarmup
 import io.deltator.tunnel.ParallelTorManager
 import io.deltator.tunnel.ExitCapacityIndex
 import io.deltator.tunnel.ExitNodes
+import io.deltator.tunnel.FastExits
+import io.deltator.tunnel.FastExitsStatus
 import io.deltator.tunnel.TorrcSettings
 import io.deltator.ui.DeltaTor
 import io.deltator.ui.DeltaTorTheme
@@ -1466,6 +1468,7 @@ private fun ControlDrawer(
     val exitNames by ExitNodes.names.collectAsStateWithLifecycle()
     val countries by ExitNodes.directory.collectAsStateWithLifecycle()
     val capacity by ExitCapacityIndex.byCountry.collectAsStateWithLifecycle()
+    val fastStatus by FastExits.status.collectAsStateWithLifecycle()
 
     val known = capacity.isNotEmpty()
     // Split here rather than inside the LazyColumn: its builder is
@@ -1508,6 +1511,7 @@ private fun ControlDrawer(
     }
 
     val selection = when {
+        fastStatus.enabled -> if (fastStatus.count > 0) "Fast exits \u00b7 ${fastStatus.count} relays" else "Fast exits \u00b7 no list"
         selectedCodes.isEmpty() -> "Any location \u00b7 default"
         selectedCodes.size == 1 -> {
             val only = selectedCodes.first()
@@ -1601,6 +1605,29 @@ private fun ControlDrawer(
                 )
             }
             if (showCountries) {
+                item(key = "loc-fast") {
+                    FastExitsCard(
+                        status = fastStatus,
+                        onToggle = { FastExits.enabled = it },
+                        onRefresh = { FastExits.refresh() }
+                    )
+                }
+                if (fastStatus.enabled) {
+                    item(key = "loc-fast-note") {
+                        SettingsCard {
+                            Text(
+                                "Fast exits override the country picker while enabled. " +
+                                    "Turn the toggle off to choose countries again.",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    letterSpacing = 0.1.sp,
+                                    lineHeight = 16.sp
+                                ),
+                                color = DeltaTor.Muted,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                    }
+                } else {
                 item(key = "loc-warn") {
                     SettingsCard {
                         Column(
@@ -1737,6 +1764,7 @@ private fun ControlDrawer(
                             }
                         }
                     }
+                }
                 }
             }
             item(key = "div-adv") { DividerLine() }
@@ -1932,6 +1960,86 @@ private fun ToggleSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
                 .clip(RoundedCornerShape(50))
                 .background(if (checked) Color.White else DeltaTor.Muted)
         )
+    }
+}
+
+@Composable
+private fun FastExitsCard(
+    status: FastExitsStatus,
+    onToggle: (Boolean) -> Unit,
+    onRefresh: () -> Unit
+) {
+    SettingsCard {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp, bottom = 4.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "FAST EXITS",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            letterSpacing = 1.6.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = DeltaTor.Muted
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Use fast exits",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = DeltaTor.Text
+                    )
+                }
+                ToggleSwitch(checked = status.enabled, onCheckedChange = onToggle)
+            }
+            Spacer(Modifier.height(8.dp))
+            val statusLine = if (status.count > 0) {
+                val freshness = if (status.stale) "stale" else "fresh"
+                "${status.count} relays \u00b7 ${status.generatedAt.ifBlank { "unknown time" }} \u00b7 $freshness"
+            } else {
+                "No list cached yet"
+            }
+            Text(
+                statusLine,
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
+                color = DeltaTor.Muted
+            )
+            if (status.enabled) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Tor prefers these exits with StrictNodes 0, so it can still fall back if the list is unavailable.",
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
+                    color = DeltaTor.Muted
+                )
+            }
+            status.lastError?.let { err ->
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Last refresh failed: $err",
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
+                    color = DeltaTor.Red
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(DeltaTor.Accent, RoundedCornerShape(12.dp))
+                    .clickable(enabled = !status.refreshing, onClick = onRefresh)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    if (status.refreshing) "REFRESHING..." else "REFRESH",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        letterSpacing = 1.2.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = Color.White
+                )
+            }
+        }
     }
 }
 

@@ -19,6 +19,7 @@ import io.deltator.tunnel.BridgeMemory
 import io.deltator.tunnel.ConnectCleanup
 import io.deltator.tunnel.ExitLocator
 import io.deltator.tunnel.ExitNodes
+import io.deltator.tunnel.FastExits
 import io.deltator.tunnel.FirstRunWarmup
 import io.deltator.tunnel.HevSocks5Tunnel
 import io.deltator.tunnel.ParallelTorManager
@@ -1967,10 +1968,15 @@ class TorVpnService : VpnService() {
         // six 8s probes competing for the circuit that was just rebuilt.
         exitLocatorJob?.cancel()
         exitLocatorJob = serviceScope.launch {
-            val selected = ExitNodes.currentCodes()
-                .map { it.trim().uppercase() }
-                .filter { it.length == 2 && it.all { c -> c in 'A'..'Z' } }
-                .distinct()
+            val selected = if (FastExits.activeFingerprints().isNotEmpty()) {
+                Log.i("ExitNode", "fast exits active; skipping country match")
+                emptyList()
+            } else {
+                ExitNodes.currentCodes()
+                    .map { it.trim().uppercase() }
+                    .filter { it.length == 2 && it.all { c -> c in 'A'..'Z' } }
+                    .distinct()
+            }
             try {
                 if (selected.isNotEmpty()) {
                     // The very first circuit of the session is the fast, unrestricted

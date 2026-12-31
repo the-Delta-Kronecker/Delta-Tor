@@ -207,6 +207,7 @@ internal static class Program
         // the process, and there is no second chance after that.
 
         ExitNodes.Init();
+        FastExits.Init();
         // Android ExitNodes.loadDirectory (MainActivity 157): the capacity
         // table and the picker list both arrive in the background.
         ExitCapacityIndex.Load();

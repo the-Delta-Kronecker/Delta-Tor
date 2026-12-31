@@ -1674,6 +1674,11 @@ public static class BridgeRace
                 .Select(c => c.Trim().ToUpperInvariant())
                 .Where(c => c.Length == 2 && c.All(ch => ch is >= 'A' and <= 'Z'))
                 .ToHashSet(StringComparer.Ordinal);
+            if (FastExits.ActiveFingerprints.Count > 0)
+            {
+                selected.Clear();
+                AppLog.I("ExitNode", "fast exits active; skipping country match");
+            }
             if (selected.Count > 0)
             {
                 // The very first circuit of the session is the fast,

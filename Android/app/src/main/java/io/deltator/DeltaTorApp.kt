@@ -7,6 +7,7 @@ import android.content.Context
 import android.os.Build
 import io.deltator.tunnel.BridgeStore
 import io.deltator.tunnel.ExitNodes
+import io.deltator.tunnel.FastExits
 import io.deltator.tunnel.FirstRunWarmup
 import io.deltator.tunnel.TorrcSettings
 import io.deltator.util.AppLog
@@ -33,6 +34,7 @@ class DeltaTorApp : Application() {
         LogReporter.init(this)
         TorrcSettings.init(this)
         ExitNodes.init(this)
+        FastExits.init(this)
         createNotificationChannels()
         BridgeStore.refreshState(this)
         appScope.launch { BridgeStore.autoUpdateIfStale(this@DeltaTorApp) }

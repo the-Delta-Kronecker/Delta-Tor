@@ -37,6 +37,13 @@ public sealed partial class DrawerPanel
             });
         if (!_showCountries) return;
 
+        AddFastExitsCard(flow);
+        if (FastExits.Enabled)
+        {
+            AddFastExitsNote(flow);
+            return;
+        }
+
         var canClear = ExitNodes.Codes.Count > 0;
         AddWarnCard(flow, canClear,
             () =>
@@ -129,8 +136,93 @@ public sealed partial class DrawerPanel
         }
     }
 
+    private void AddFastExitsCard(Flow flow)
+    {
+        var w = flow.W;
+        var x = CardMargin + CardPadX;
+        var iw = w - CardMargin * 2f - CardPadX * 2f;
+        var top = flow.Y;
+
+        var cy = CardPadY;
+        var titleTop = cy;
+        cy += 2f + _cardTitleLineH + 2f;
+
+        var status = FastExits.Summary;
+        var desc = FastExits.Enabled
+            ? $"On. Tor prefers the shared fast-exit list ({status}). StrictNodes stays 0 so Tor can still fall back."
+            : $"Off. Turn on to steer Tor toward the shared fast-exit list ({status}).";
+        var toggle = MakeToggle(x, iw, cy, "Use fast exits", desc,
+            FastExits.Enabled,
+            () =>
+            {
+                FastExits.Enabled = !FastExits.Enabled;
+                MarkDirty();
+                Invalidate();
+            }, true);
+        cy += toggle.H;
+
+        var refreshH = 10f + _labelLineH + 10f;
+        var refreshLabel = FastExits.IsRefreshing ? "REFRESHING..." : "REFRESH";
+        var refreshW = 16f + DrawUtil.SpacedWidth(refreshLabel, _fLabel, 1.2f) + 16f;
+        var refreshRel = cy;
+        cy += refreshH + 4f;
+
+        var error = FastExits.LastError;
+        Size errorSize = default;
+        var errorRel = cy;
+        if (!string.IsNullOrEmpty(error))
+        {
+            errorSize = Wrap("Last refresh failed: " + error, _fBody, iw);
+            cy += errorSize.Height;
+        }
+
+        var cardH = cy + CardPadY;
+        flow.Add(cardH + CardGap, (g, sy) =>
+        {
+            CardBg(g, CardMargin, sy, w - CardMargin * 2f, cardH);
+            DrawCardTitle(g, sy + titleTop, x, iw, "FAST EXITS", null, default, null, top + titleTop);
+            DrawToggle(g, toggle, x, iw, sy, top);
+
+            var rect = new RectangleF(x, sy + refreshRel, refreshW, refreshH);
+            DrawBox(g, rect, true, refreshLabel, DeltaTorTheme.AccentLight);
+            _scrollHits.Add((
+                new RectangleF(x, top + refreshRel, refreshW, refreshH),
+                () =>
+                {
+                    FastExits.Refresh();
+                    MarkDirty();
+                    Invalidate();
+                }));
+
+            if (!string.IsNullOrEmpty(error))
+                DrawWrap(g, "Last refresh failed: " + error, _fBody, DeltaTorTheme.Red,
+                    x, sy + errorRel, errorSize);
+        });
+    }
+
+    private void AddFastExitsNote(Flow flow)
+    {
+        var w = flow.W;
+        var x = CardMargin + CardPadX;
+        var iw = w - CardMargin * 2f - CardPadX * 2f;
+        const string text =
+            "Fast exits override the country picker while enabled. " +
+            "Turn the toggle off to choose countries again.";
+        var size = Wrap(text, _fBody, iw);
+        var cardH = CardPadY + size.Height + CardPadY;
+        flow.Add(cardH + CardGap, (g, sy) =>
+        {
+            CardBg(g, CardMargin, sy, w - CardMargin * 2f, cardH);
+            DrawWrap(g, text, _fBody, DeltaTorTheme.Muted, x, sy + CardPadY, size);
+        });
+    }
+
     private string SelectionSummary()
     {
+        if (FastExits.Enabled)
+            return FastExits.Count > 0
+                ? $"Fast exits - {FastExits.Count} relays"
+                : "Fast exits - no list";
         var codes = ExitNodes.Codes;
         if (codes.Count == 0) return "Any location · default";
         if (codes.Count == 1)
