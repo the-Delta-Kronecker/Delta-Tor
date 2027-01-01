@@ -53,7 +53,7 @@ import android.content.SharedPreferences
 object TorrcSettings {
 
     private const val PREFS = "deltator"
-    private const val KEY_TEMPLATE = "torrc_template_v8"
+    private const val KEY_TEMPLATE = "torrc_template_v9"
     private const val SHIPPED_ASSET = "torrc"
 
     /**

@@ -5,7 +5,7 @@ namespace DeltaTor.Core;
 /// <summary>
 /// User-editable torrc as a single, ready-made template (Windows counterpart
 /// of Android TorrcSettings; SharedPreferences key "deltator" /
-/// "torrc_template_v7" lives in the same prefs file as <see cref="Config"/>).
+/// "torrc_template_v8" lives in the same prefs file as <see cref="Config"/>).
 ///
 /// Only this one block is exposed for editing in Settings. On every connect it
 /// is written to the real torrc verbatim, and the pluggable transports
@@ -57,7 +57,7 @@ namespace DeltaTor.Core;
 /// </summary>
 public static class TorrcSettings
 {
-    private const string KeyTemplate = "torrc_template_v7";
+    private const string KeyTemplate = "torrc_template_v8";
 
     /// <summary>Name of the shipped default torrc, copied next to the exe by the
     /// App csproj from Windows/assets/torrc-default.</summary>
